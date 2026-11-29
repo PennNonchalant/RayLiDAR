@@ -12,11 +12,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, runtime_checkable
-
-
-class ContractError(ValueError):
-    """Raised when a contract object is constructed with invalid values."""
 
 
 @dataclass(frozen=True)
@@ -30,21 +25,6 @@ class WindowSpec:
 
     name: str
     frames: tuple[int, ...]
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.name, str) or not self.name:
-            raise ContractError("window name must be a non-empty string")
-        frames = tuple(self.frames)
-        if not frames:
-            raise ContractError("window frames must be non-empty")
-        if any(not isinstance(frame, int) or isinstance(frame, bool) for frame in frames):
-            raise ContractError("window frames must be integers")
-        for previous, current in zip(frames, frames[1:]):
-            if current <= previous:
-                raise ContractError("window frames must be strictly increasing")
-            if current != previous + 1:
-                raise ContractError("window frames must be contiguous")
-        object.__setattr__(self, "frames", frames)
 
     def __len__(self) -> int:
         return len(self.frames)
@@ -97,30 +77,8 @@ class MeshArtifact:
     viewer_glb: Path | None = None
 
 
-@runtime_checkable
-class MeshReconstructor(Protocol):
-    """The single adapter boundary every reconstruction route implements."""
-
-    @property
-    def name(self) -> str:
-        ...
-
-    def describe(self) -> RouteDescriptor:
-        ...
-
-    def build(
-        self,
-        window: WindowSpec,
-        workdir: Path,
-        dense_cloud: Path | None = None,
-    ) -> Path:
-        ...
-
-
 __all__ = [
-    "ContractError",
     "MeshArtifact",
-    "MeshReconstructor",
     "RawRouteOutput",
     "RouteDescriptor",
     "WindowSpec",
