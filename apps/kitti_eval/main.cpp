@@ -60,6 +60,7 @@ struct Options
     std::uint32_t BlasGroupSizeLog2 = rt::kDefaultGaussianBlasGroupSizeLog2;
     std::size_t GaussianChunkSize = 0;
     bool GpuRayGen = true;
+    bool GpuGaussianProxy = true;
     bool PruneGaussians = true;
 };
 
@@ -75,6 +76,8 @@ void PrintUsage(std::ostream &out)
         << "Gaussian options (--gaussian, --hybrid, --compare):\n"
         << "  --hit-batch-size <K>            batch size (default " << rt::kDefaultGaussianHitBatchSize << ")\n"
         << "  --gaussian-blas <log2|single>   single (default) or 0 for one BLAS, positive log2 for Morton groups\n"
+        << "  --gaussian-proxy <cpu|gpu>     triangle proxy generation (default gpu)\n"
+        << "                                 gpu uses GaussianProxy.spv beside GaussianTrace.spv\n"
         << "  --gaussian-chunk-size <log2>    0 for all rays (default), positive log2 for 2^log2 rays per chunk\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
@@ -146,6 +149,10 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         {
             options.BlasGroupSizeLog2 = value == "single" ? 0u : static_cast<std::uint32_t>(std::stoul(args[next + 1]));
         }
+        else if (flag == "--gaussian-proxy" && (value == "cpu" || value == "gpu"))
+        {
+            options.GpuGaussianProxy = value == "gpu";
+        }
         else if (flag == "--gaussian-chunk-size")
         {
             std::size_t log2 = 0;
@@ -186,6 +193,7 @@ void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &o
 {
     std::cout << "Gaussian BLASes:    " << scene.BlasCount() << " (up to " << scene.GaussiansPerBatch()
               << " splats each)\n"
+              << "Gaussian proxy generation: " << (options.GpuGaussianProxy ? "GPU" : "CPU") << '\n'
               << "Gaussian trace:     K=" << options.GaussianOptions.HitBatchSize
               << ", candidate alpha bound=" << (options.GaussianOptions.CandidateAlphaBound ? "on" : "off")
               << ", prefix alpha bound=" << (options.GaussianOptions.PrefixAlphaBound ? "on" : "off") << '\n'
@@ -258,6 +266,7 @@ void RunEvaluation(const Options &options)
     std::optional<rt::MeshScene> meshScene;
     std::optional<rt::GaussianScene> gaussianScene;
     const auto buildStart = Clock::now();
+    Clock::time_point buildReady;
     {
         rt::ASBuilder builder(context);
         vulkan::CommandContext commands(context);
@@ -272,15 +281,19 @@ void RunEvaluation(const Options &options)
         }
         if (useGaussian)
         {
+            const auto proxyShader =
+                options.GpuGaussianProxy ? options.GaussianShader.parent_path() / rt::kGaussianProxyShader : fs::path{};
             gaussianScene.emplace(context, rt::GaussianSceneDescription{
                                                .Gaussians = gaussians,
                                                .SigmaCutoff = options.SigmaCutoff,
                                                .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
+                                               .ProxyShader = proxyShader,
                                            });
             gaussianScene->RecordBuild(commandBuffer, builder);
         }
         commands.End();
         commands.SubmitAndWait();
+        buildReady = Clock::now();
     }
 
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
@@ -309,8 +322,10 @@ void RunEvaluation(const Options &options)
         }
         PrintGaussianConfiguration(*gaussianScene, options);
     }
+    const auto asBuildMs = std::chrono::duration<double, std::milli>(buildReady - buildStart).count();
     const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();
-    std::cout << "Scene and pipeline setup: " << buildMs << " ms\n";
+    std::cout << "Scene AS build: " << asBuildMs << " ms\n"
+              << "Scene and pipeline setup: " << buildMs << " ms\n";
 
     if (!options.OutputDirectory.empty())
     {

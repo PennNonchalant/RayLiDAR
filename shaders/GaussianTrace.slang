@@ -1,3 +1,5 @@
+import common.Gaussian;
+
 [vk::constant_id(0)]
 const uint kHitBatchSize = 16u;
 
@@ -23,16 +25,6 @@ struct Hit
     uint InstanceId;
     uint PrimitiveId;
     float2 Barycentrics;
-};
-
-struct Gaussian
-{
-    float3 Center;
-    float Opacity;
-    float3 AxisU;
-    float SigmaU;
-    float3 AxisV;
-    float SigmaV;
 };
 
 struct GaussianTraceParameters
