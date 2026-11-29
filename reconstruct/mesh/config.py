@@ -93,14 +93,12 @@ def _reject_forbidden_paths(node: object) -> None:
 def _validate_windows(windows: object) -> None:
     if not isinstance(windows, dict):
         raise ValueError("config.windows must be a mapping")
-    for name in ("smoke", "full"):
-        if name not in windows:
-            raise ValueError(f"config.windows is missing '{name}'")
-        frames = windows[name]
-        if not isinstance(frames, list):
-            raise ValueError(f"config.windows.{name} must be a list of frame ids")
-        # WindowSpec rejects empty, non-increasing, non-contiguous frames.
-        WindowSpec(name, tuple(frames))
+    if "full" not in windows:
+        raise ValueError("config.windows is missing 'full'")
+    frames = windows["full"]
+    if not isinstance(frames, list):
+        raise ValueError("config.windows.full must be a list of frame ids")
+    WindowSpec("full", tuple(frames))
 
 
 def validate_config(cfg: dict) -> dict:

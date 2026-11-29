@@ -197,7 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", required=True, help="route config YAML")
     parser.add_argument("--stage", help="run exactly this stage")
-    parser.add_argument("--window", choices=("smoke", "full"), default="smoke")
+    parser.add_argument("--window", choices=("full",), default="full")
     parser.add_argument("--route", help="override the config route for this run")
     parser.add_argument("--workdir", help="run workspace (default: out_root/runs/...)")
     parser.add_argument("--run-id", help="stable run identifier")

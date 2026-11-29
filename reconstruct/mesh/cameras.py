@@ -291,13 +291,9 @@ def window_frames(
     against the bundle and the pose contract.
     """
     if isinstance(name_or_frames, str):
-        name = name_or_frames
-        if name == "smoke":
-            frames = tuple(bundle.frames[:10])
-        elif name == "full":
-            frames = tuple(bundle.frames)
-        else:
-            raise BundleError(f"unknown window: {name!r}")
+        if name_or_frames != "full":
+            raise BundleError(f"unknown window: {name_or_frames!r}")
+        frames = tuple(bundle.frames)
     else:
         frames = tuple(int(frame) for frame in name_or_frames)
         if not frames:
@@ -306,7 +302,7 @@ def window_frames(
             WindowSpec("window", frames)
         except ValueError as exc:
             raise BundleError(f"window_frames: invalid window: {exc}") from exc
-        name = "smoke" if len(frames) == 10 else "full" if len(frames) == len(bundle.frames) else "window"
+    name = "full"
 
     missing = [frame for frame in frames if frame not in bundle.frames_by_id]
     if missing:
