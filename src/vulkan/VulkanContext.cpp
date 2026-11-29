@@ -348,11 +348,25 @@ void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDev
 
     const auto propertyChain =
         m_physicalDevice
-            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
+            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR,
+                            vk::PhysicalDeviceSubgroupProperties>();
 
     m_physicalDeviceProperties = propertyChain.get<vk::PhysicalDeviceProperties2>().properties;
 
     m_accelerationStructureProperties = propertyChain.get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
+
+    const auto &subgroup = propertyChain.get<vk::PhysicalDeviceSubgroupProperties>();
+    const auto &limits = m_physicalDeviceProperties.limits;
+    const auto features =
+        m_physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan14Features>();
+    constexpr auto sortOperations = vk::SubgroupFeatureFlagBits::eBasic | vk::SubgroupFeatureFlagBits::eBallot |
+                                    vk::SubgroupFeatureFlagBits::eArithmetic | vk::SubgroupFeatureFlagBits::eShuffle;
+    m_supportsGpuMorton = features.get<vk::PhysicalDeviceVulkan14Features>().pushDescriptor &&
+                          (subgroup.supportedStages & vk::ShaderStageFlagBits::eCompute) &&
+                          (subgroup.supportedOperations & sortOperations) == sortOperations &&
+                          (subgroup.subgroupSize == 32 || subgroup.subgroupSize == 64) &&
+                          limits.maxComputeSharedMemorySize >= 20 * 1024 &&
+                          limits.maxComputeWorkGroupInvocations >= 512 && limits.maxComputeWorkGroupSize[0] >= 512;
 
     // The cached structure must not point into a local chain.
     m_accelerationStructureProperties.pNext = nullptr;
@@ -369,7 +383,8 @@ void VulkanContext::CreateLogicalDevice()
 
     // Enable only the features required by the project.
     vk::StructureChain<vk::DeviceCreateInfo, vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceVulkan13Features,
-                       vk::PhysicalDeviceAccelerationStructureFeaturesKHR, vk::PhysicalDeviceRayQueryFeaturesKHR>
+                       vk::PhysicalDeviceVulkan14Features, vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
+                       vk::PhysicalDeviceRayQueryFeaturesKHR>
         deviceInformation;
 
     deviceInformation.get<vk::DeviceCreateInfo>()
@@ -379,6 +394,8 @@ void VulkanContext::CreateLogicalDevice()
     deviceInformation.get<vk::PhysicalDeviceVulkan12Features>().setBufferDeviceAddress(true);
 
     deviceInformation.get<vk::PhysicalDeviceVulkan13Features>().setSynchronization2(true).setDynamicRendering(true);
+
+    deviceInformation.get<vk::PhysicalDeviceVulkan14Features>().setPushDescriptor(m_supportsGpuMorton);
 
     deviceInformation.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().setAccelerationStructure(true);
 

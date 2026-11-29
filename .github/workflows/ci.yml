@@ -37,7 +37,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          $sources = git ls-files -- '*.cpp' '*.cc' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx'
+          $sources = git ls-files -- '*.cpp' '*.cc' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' ':(exclude)third_party/vulkan_radix_sort/vk_radix_sort.h'
           & clang-format --dry-run --Werror --style=file $sources
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

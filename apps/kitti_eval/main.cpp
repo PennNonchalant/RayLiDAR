@@ -23,6 +23,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -61,6 +62,7 @@ struct Options
     std::size_t GaussianChunkSize = 0;
     bool GpuRayGen = true;
     bool GpuGaussianProxy = true;
+    std::optional<bool> GpuMorton;
     bool PruneGaussians = true;
 };
 
@@ -78,6 +80,8 @@ void PrintUsage(std::ostream &out)
         << "  --gaussian-blas <log2|single>   single (default) or 0 for one BLAS, positive log2 for Morton groups\n"
         << "  --gaussian-proxy <cpu|gpu>     triangle proxy generation (default gpu)\n"
         << "                                 gpu uses GaussianProxy.spv beside GaussianTrace.spv\n"
+        << "  --gaussian-morton <cpu|gpu>    grouped BLAS Morton encoding and sort (default gpu when supported)\n"
+        << "                                 gpu requires GPU proxies, single skips Morton\n"
         << "  --gaussian-chunk-size <log2>    0 for all rays (default), positive log2 for 2^log2 rays per chunk\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
@@ -153,6 +157,10 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         {
             options.GpuGaussianProxy = value == "gpu";
         }
+        else if (flag == "--gaussian-morton" && (value == "cpu" || value == "gpu"))
+        {
+            options.GpuMorton = value == "gpu";
+        }
         else if (flag == "--gaussian-chunk-size")
         {
             std::size_t log2 = 0;
@@ -189,11 +197,13 @@ std::optional<Options> ParseOptions(std::span<char *> args)
     return options;
 }
 
-void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options)
+void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options, bool gpuMorton)
 {
+    const auto mortonBackend = gpuMorton ? "GPU" : "CPU";
     std::cout << "Gaussian BLASes:    " << scene.BlasCount() << " (up to " << scene.GaussiansPerBatch()
               << " splats each)\n"
               << "Gaussian proxy generation: " << (options.GpuGaussianProxy ? "GPU" : "CPU") << '\n'
+              << "Gaussian Morton:    " << (scene.GaussianIndexStride() == 0 ? "off" : mortonBackend) << '\n'
               << "Gaussian trace:     K=" << options.GaussianOptions.HitBatchSize
               << ", candidate alpha bound=" << (options.GaussianOptions.CandidateAlphaBound ? "on" : "off")
               << ", prefix alpha bound=" << (options.GaussianOptions.PrefixAlphaBound ? "on" : "off") << '\n'
@@ -263,6 +273,13 @@ void RunEvaluation(const Options &options)
 
     vulkan::VulkanContext context;
     std::cout << "Device:             " << context.PhysicalDeviceProperties().deviceName.data() << '\n';
+    const bool grouped = useGaussian && options.BlasGroupSizeLog2 != 0;
+    const bool gpuMortonSupported = options.GpuGaussianProxy && context.SupportsGpuMorton();
+    const bool gpuMorton = grouped && options.GpuMorton.value_or(gpuMortonSupported);
+    if (gpuMorton && !gpuMortonSupported)
+    {
+        throw std::invalid_argument("GPU Morton requires GPU proxy generation and Vulkan GPU Morton support");
+    }
     std::optional<rt::MeshScene> meshScene;
     std::optional<rt::GaussianScene> gaussianScene;
     const auto buildStart = Clock::now();
@@ -288,6 +305,7 @@ void RunEvaluation(const Options &options)
                                                .SigmaCutoff = options.SigmaCutoff,
                                                .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
                                                .ProxyShader = proxyShader,
+                                               .GpuMorton = gpuMorton,
                                            });
             gaussianScene->RecordBuild(commandBuffer, builder);
         }
@@ -320,7 +338,7 @@ void RunEvaluation(const Options &options)
         {
             gaussianSimulator->EnableGpuRayGeneration(rayGenShader, sensor);
         }
-        PrintGaussianConfiguration(*gaussianScene, options);
+        PrintGaussianConfiguration(*gaussianScene, options, gpuMorton);
     }
     const auto asBuildMs = std::chrono::duration<double, std::milli>(buildReady - buildStart).count();
     const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();

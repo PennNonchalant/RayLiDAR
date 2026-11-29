@@ -6,12 +6,15 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace raylidar::rt
 {
+class GaussianMorton;
+
 struct Gaussian
 {
     std::array<float, 3> Center{};
@@ -31,17 +34,18 @@ struct GaussianSceneDescription
     float SigmaCutoff = 3.0f;
     std::uint32_t BlasGroupSizeLog2 = kDefaultGaussianBlasGroupSizeLog2;
     std::filesystem::path ProxyShader;
+    bool GpuMorton = false;
 };
 
 class GaussianScene
 {
   public:
     GaussianScene(const vulkan::VulkanContext &context, const GaussianSceneDescription &description);
-    ~GaussianScene() = default;
+    ~GaussianScene();
 
     GaussianScene(const GaussianScene &) = delete;
     GaussianScene &operator=(const GaussianScene &) = delete;
-    GaussianScene(GaussianScene &&) noexcept = default;
+    GaussianScene(GaussianScene &&) noexcept;
     GaussianScene &operator=(GaussianScene &&) = delete;
 
     void RecordBuild(const vk::raii::CommandBuffer &commandBuffer, ASBuilder &builder);
@@ -113,6 +117,7 @@ class GaussianScene
         std::optional<vulkan::Buffer> GaussianIndexUpload;
         std::optional<ProxyUploads> Uploads;
         std::optional<ProxyDispatch> Dispatch;
+        std::unique_ptr<GaussianMorton> Morton{};
     };
 
     void RecordProxyBuild(const vk::raii::CommandBuffer &commandBuffer) const;

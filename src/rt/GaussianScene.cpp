@@ -1,5 +1,6 @@
 #include "GaussianScene.h"
 
+#include "GaussianMorton.h"
 #include "SceneBuffers.h"
 #include "vulkan/Shader.h"
 #include "vulkan/Synchronization.h"
@@ -174,13 +175,23 @@ GaussianScene::GaussianScene(const vulkan::VulkanContext &context, const Gaussia
     std::vector<std::uint32_t> gaussianIndices;
     if (description.BlasGroupSizeLog2 != 0)
     {
-        gaussianIndices.resize(m_gaussianCount);
-        SortByMortonCode(description.Gaussians, gaussianIndices);
-        const auto indexData = std::as_bytes(std::span(gaussianIndices));
-        m_gaussianIndexBuffer.emplace(
-            context, vulkan::BufferDescription{indexData.size(), vk::BufferUsageFlagBits::eTransferDst |
-                                                                     vk::BufferUsageFlagBits::eStorageBuffer});
-        resources.GaussianIndexUpload.emplace(MakeStagingBuffer(context, indexData));
+        constexpr auto usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst |
+                               vk::BufferUsageFlagBits::eTransferSrc;
+        m_gaussianIndexBuffer.emplace(context,
+                                      vulkan::BufferDescription{m_gaussianCount * sizeof(std::uint32_t), usage});
+        if (description.GpuMorton)
+        {
+            resources.Morton =
+                std::make_unique<GaussianMorton>(context, description.ProxyShader.parent_path(), m_gaussianBuffer,
+                                                 *m_gaussianIndexBuffer, m_gaussianCount);
+        }
+        else
+        {
+            gaussianIndices.resize(m_gaussianCount);
+            SortByMortonCode(description.Gaussians, gaussianIndices);
+            resources.GaussianIndexUpload.emplace(
+                MakeStagingBuffer(context, std::as_bytes(std::span(gaussianIndices))));
+        }
     }
 
     if (useGpuProxy)
@@ -202,6 +213,9 @@ GaussianScene::GaussianScene(const vulkan::VulkanContext &context, const Gaussia
     }
 }
 
+GaussianScene::~GaussianScene() = default;
+GaussianScene::GaussianScene(GaussianScene &&) noexcept = default;
+
 void GaussianScene::RecordProxyBuild(const vk::raii::CommandBuffer &commandBuffer) const
 {
     const auto &resources = *m_buildResources;
@@ -216,6 +230,10 @@ void GaussianScene::RecordProxyBuild(const vk::raii::CommandBuffer &commandBuffe
         vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eCopy,
                                     vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eComputeShader,
                                     vk::AccessFlagBits2::eShaderStorageRead);
+        if (resources.Morton)
+        {
+            resources.Morton->Record(commandBuffer, *m_gaussianIndexBuffer);
+        }
 
         const std::uint32_t groupCount = (m_gaussianCount + kProxyWorkgroupSize - 1) / kProxyWorkgroupSize;
         const auto groupsX = std::min(groupCount, dispatch.MaxGroupsX);
