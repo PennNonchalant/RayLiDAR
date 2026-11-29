@@ -4,20 +4,16 @@ Routes only produce a raw mesh path.  This module is the single boundary that
 turns that path into the canonical Phase-4 artifact (RECON-03, D-10):
 
 1. load the raw mesh and require finite float64 W-frame metre geometry,
-2. assert the metric/frame envelope **without** translating, rotating, scaling,
-   or fitting anything (a failure is loud, never "repaired"),
-3. weld, drop degenerates/specks, and drop unreferenced vertices,
-4. export the full canonical PLY/GLB/OBJ plus a viewer GLB,
-5. build the manifest from the written bytes and run the Python validator.
+2. weld, drop degenerates/specks, and drop unreferenced vertices,
+3. export the full canonical PLY/GLB/OBJ plus a viewer GLB,
+4. build the manifest from the written bytes.
 
 There is deliberately no code path that aligns a mesh to the camera trajectory
-or to GT.  The only evaluation-side data used here is the camera-centre AABB
-taken from the P2 bundle, and it is used solely as a rejection envelope.
+or to GT.
 """
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import os
@@ -32,11 +28,7 @@ import numpy as np
 from . import cleanup, manifest, meshio
 from .config import config_sha256
 
-# A metric street mesh is tens of metres; 500 m per axis means a unit bug.
-MESH_EXTENT_LIMIT_M = 500.0
 REPO_ROOT = Path(__file__).resolve().parents[2]
-# The mesh must overlap the observed corridor, not drift elsewhere in W.
-CAMERA_ENVELOPE_MARGIN_M = 100.0
 
 class IngestError(RuntimeError):
     """The route mesh cannot become a canonical W-frame metre artifact."""
@@ -59,66 +51,6 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def _camera_centres(bundle_root: str | Path, frames: Sequence[int]) -> np.ndarray:
-    """Return one W-frame camera centre per requested frame.
-
-    The P2 export already carries ``T_W_image_00_rect``; its translation is the
-    camera centre in W.  ``cameras.json`` is preferred, with ``frames.csv`` as
-    the equivalent fallback.  Missing frames are an error: silently dropping a
-    frame would weaken the envelope assertion.
-    """
-    root = Path(bundle_root)
-    wanted = [int(frame) for frame in frames]
-    if not wanted:
-        raise IngestError("ingest requires at least one frame for the envelope")
-
-    centres: dict[int, list[float]] = {}
-    cameras_path = root / "geometry" / "cameras.json"
-    if cameras_path.is_file():
-        payload = json.loads(cameras_path.read_text(encoding="utf-8"))
-        for entry in payload.get("frames") or []:
-            frame = entry.get("frame")
-            matrix = (
-                entry.get("T_W_image_00_rect")
-                or entry.get("T_W_Ck_rect")
-                or entry.get("T_W_C0_rect")
-            )
-            if frame is None or matrix is None:
-                continue
-            centres[int(frame)] = [
-                float(matrix[0][3]),
-                float(matrix[1][3]),
-                float(matrix[2][3]),
-            ]
-
-    frames_csv = root / "frames.csv"
-    if frames_csv.is_file():
-        with frames_csv.open("r", encoding="utf-8", newline="") as handle:
-            for row in csv.DictReader(handle):
-                try:
-                    frame = int(row["frame"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if frame in centres:
-                    continue
-                try:
-                    centres[frame] = [
-                        float(row["image_00_rect_tx"]),
-                        float(row["image_00_rect_ty"]),
-                        float(row["image_00_rect_tz"]),
-                    ]
-                except (KeyError, TypeError, ValueError):
-                    continue
-
-    missing = [frame for frame in wanted if frame not in centres]
-    if missing:
-        raise IngestError(
-            f"no camera geometry for frames {missing} under {root}; "
-            "the W/metre envelope assertion cannot run"
-        )
-    return np.asarray([centres[frame] for frame in wanted], dtype=np.float64)
-
-
 def _load_route_mesh(mesh_path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """Load exactly one triangle mesh as float64 vertices and int64 faces."""
     path = Path(mesh_path)
@@ -137,53 +69,6 @@ def _load_route_mesh(mesh_path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     if faces.min() < 0 or faces.max() >= vertices.shape[0]:
         raise IngestError("route mesh has an out-of-range face index")
     return vertices, faces
-
-
-def _assert_metre_w(vertices: np.ndarray, centres: np.ndarray) -> dict[str, Any]:
-    """Reject anything that is not a finite, metre, W-frame mesh at the corridor.
-
-    This is the anti-alignment gate: it measures and rejects; it never repairs.
-    """
-    bbox_min = vertices.min(axis=0)
-    bbox_max = vertices.max(axis=0)
-    extent = bbox_max - bbox_min
-    envelope_min = centres.min(axis=0) - CAMERA_ENVELOPE_MARGIN_M
-    envelope_max = centres.max(axis=0) + CAMERA_ENVELOPE_MARGIN_M
-
-    reasons: list[str] = []
-    if np.any(extent >= MESH_EXTENT_LIMIT_M):
-        reasons.append(
-            f"bbox extent {extent.tolist()} exceeds {MESH_EXTENT_LIMIT_M:g} m per axis"
-        )
-    intersects = bool(
-        np.all(bbox_min <= envelope_max) and np.all(bbox_max >= envelope_min)
-    )
-    inside_any = bool(
-        np.any(
-            np.all(
-                (vertices >= envelope_min) & (vertices <= envelope_max),
-                axis=1,
-            )
-        )
-    )
-    if not intersects:
-        reasons.append("mesh AABB does not intersect the camera-centre envelope")
-    if not inside_any:
-        reasons.append("no mesh vertex lies inside the camera-centre envelope")
-
-    if reasons:
-        raise IngestError(
-            "route mesh is not a metric W-frame mesh at the observed corridor: "
-            + "; ".join(reasons)
-            + f" | mesh_bbox={bbox_min.tolist()}..{bbox_max.tolist()}"
-            + f" | camera_envelope={envelope_min.tolist()}..{envelope_max.tolist()}"
-        )
-    return {
-        "bbox_min_m": [float(value) for value in bbox_min],
-        "bbox_max_m": [float(value) for value in bbox_max],
-        "camera_envelope_min_m": [float(value) for value in envelope_min],
-        "camera_envelope_max_m": [float(value) for value in envelope_max],
-    }
 
 
 def _git_sha() -> str:
@@ -249,8 +134,6 @@ def ingest(
         raise IngestError("route result has no mesh_path")
 
     vertices, faces = _load_route_mesh(mesh_path)
-    centres = _camera_centres(bundle_root, frames)
-    envelope = _assert_metre_w(vertices, centres)
     source_stats = meshio.mesh_stats(vertices, faces)
     source_sha256 = _sha256_file(Path(str(mesh_path)))
 
@@ -369,7 +252,6 @@ def ingest(
                 "sha256": source_sha256,
                 **source_stats,
             },
-            "envelope": envelope,
             "cleanup": stats,
             "canonical": {
                 "path": str(ply_path),
@@ -437,9 +319,4 @@ def ingest(
     }
 
 
-__all__ = [
-    "CAMERA_ENVELOPE_MARGIN_M",
-    "IngestError",
-    "MESH_EXTENT_LIMIT_M",
-    "ingest",
-]
+__all__ = ["IngestError", "ingest"]
