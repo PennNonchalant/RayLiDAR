@@ -34,11 +34,10 @@ STAGES: dict[str, str] = {
     "model": "reconstruct.mesh.colmap_model:run",
     "build": "reconstruct.mesh.routes:build",
     "ingest": "reconstruct.mesh.ingest:ingest",
-    "gate": "reconstruct.mesh.g3:evaluate",
     "report": "reconstruct.mesh.report:write",
 }
 
-STAGE_ORDER: tuple[str, ...] = ("model", "build", "ingest", "gate", "report")
+STAGE_ORDER: tuple[str, ...] = ("model", "build", "ingest", "report")
 
 
 def stage_sequence(route_name: str) -> tuple[str, ...]:
@@ -48,7 +47,7 @@ def stage_sequence(route_name: str) -> tuple[str, ...]:
     always last.
     """
     prefix = tuple(stage for stage in route_stages(route_name) if stage in STAGES)
-    return prefix + ("ingest", "gate", "report")
+    return prefix + ("ingest", "report")
 
 
 # Which context key receives the stage's own result payload.
@@ -56,7 +55,6 @@ STAGE_CONTEXT_KEYS: dict[str, str | None] = {
     "model": "colmap_result",
     "build": "route_result",
     "ingest": "artifact",
-    "gate": "g3_report",
     "report": None,
 }
 
@@ -73,7 +71,6 @@ CONTEXT_KEYS: tuple[str, ...] = (
     "colmap_result",
     "route_result",
     "artifact",
-    "g3_report",
     "routes",
 )
 
@@ -178,7 +175,6 @@ def _build_context(
         "colmap_result": None,
         "route_result": None,
         "artifact": None,
-        "g3_report": None,
         "routes": [],
     }
 

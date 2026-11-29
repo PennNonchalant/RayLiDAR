@@ -24,7 +24,6 @@ TOP_LEVEL_KEYS = frozenset(
         "route",
         "bundle_root",
         "out_root",
-        "phase2_dir",
         "windows",
         "params",
     }
@@ -128,7 +127,7 @@ def validate_config(cfg: dict) -> dict:
     if route not in ROUTES:
         raise ValueError(f"unknown route: {route!r}")
 
-    for key in ("bundle_root", "out_root", "phase2_dir"):
+    for key in ("bundle_root", "out_root"):
         if not isinstance(cfg[key], str) or not cfg[key]:
             raise ValueError(f"config.{key} must be a non-empty path string")
 
@@ -152,13 +151,10 @@ def load_config(path: str | Path) -> dict:
 
 def canonical_json(cfg: dict) -> str:
     """Canonical JSON used for hashing (sorted keys, no whitespace)."""
-    # ``phase2_dir`` locates the read-only GT cache for G3 diagnostics; it is a
-    # local data path, not part of the mesh construction, so it is excluded from
-    # the run hash.
     payload = {
         key: value
         for key, value in cfg.items()
-        if not key.startswith("_") and key != "phase2_dir"
+        if not key.startswith("_")
     }
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 

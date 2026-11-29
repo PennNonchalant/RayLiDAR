@@ -3,7 +3,6 @@
 schema_version: 1
 route: colmap_openmvs
 bundle_root: /data-20T/hybrid-lidar-sim/exports/mesh-60f-7426-7485
-phase2_dir: /data-20T/hybrid-lidar-sim/artifacts/02-7426
 out_root: /data-20T/hybrid-lidar-sim/artifacts/06-multiseg
 windows:
   smoke: [7426, 7427, 7428, 7429, 7430, 7431, 7432, 7433, 7434, 7435]

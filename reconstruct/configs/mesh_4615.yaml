@@ -3,7 +3,6 @@
 schema_version: 1
 route: colmap_openmvs
 bundle_root: /data-20T/hybrid-lidar-sim/exports/p2-60f-step10-4615-4674
-phase2_dir: /data-20T/hybrid-lidar-sim/artifacts/02
 out_root: /data-20T/hybrid-lidar-sim/artifacts/04
 windows:
   smoke: [4615, 4616, 4617, 4618, 4619, 4620, 4621, 4622, 4623, 4624]

@@ -6,9 +6,6 @@ metrics, and copies the canonical PLY/GLB/OBJ and viewer GLB into
 ``/data-20T/hybrid-lidar-sim/assets/mesh/<run-id>/``, re-hashing every copied
 byte, writing ``SHA256SUMS`` and merging the local ``index.json``.
 
-G3 measurements are diagnostic only.  The reconstruction package does not
-define a hard pass/fail gate and never refuses promotion because a reference
-value was missed.
 """
 
 from __future__ import annotations
@@ -92,20 +89,14 @@ def summarise_run(
     workdir = Path(workdir)
     build = _read_json(workdir / "stages" / "build.json") or {}
     ingest = _read_json(workdir / "stages" / "ingest.json") or {}
-    gate = _read_json(workdir / "g3_report.json") or {}
     resource = _read_json(workdir / "RESOURCE_LIMIT.json") or {}
 
     report = build.get("report") or {}
     descriptor = build.get("descriptor") or {}
     mesh = report.get("mesh") or {}
     artifact = ingest.get("artifact") or {}
-    components = artifact.get("components") or (gate.get("metrics") or {}).get(
-        "components"
-    ) or {}
-    degenerate = artifact.get("degenerate") or (gate.get("metrics") or {}).get(
-        "degenerate"
-    ) or {}
-    metrics = gate.get("metrics") or {}
+    components = artifact.get("components") or {}
+    degenerate = artifact.get("degenerate") or {}
 
     if resource:
         status = str(resource.get("status") or RESOURCE_LIMIT)
@@ -134,7 +125,7 @@ def summarise_run(
     return {
         "route": str(route_name or build.get("route") or artifact.get("route") or ""),
         "run_id": workdir.parent.name if workdir.parent.name else workdir.name,
-        "window": build.get("window") or gate.get("window") or workdir.name,
+        "window": build.get("window") or workdir.name,
         "status": status,
         "error": error,
         "config_sha256": (
@@ -160,9 +151,6 @@ def summarise_run(
         ),
         "dense_cloud_source": dense_cloud_source,
         "dense_cloud_path": str(dense_cloud_path) if dense_cloud_path else None,
-        "g3_status": gate.get("status") or ("measured" if gate else None),
-        "g3_measurements": gate.get("measurements") or {},
-        "g3_metrics": metrics,
     }
 
 
@@ -193,47 +181,13 @@ def _bbox(route: Mapping[str, Any]) -> str:
         return "-"
 
 
-def _check_metric(route: Mapping[str, Any], name: str, key: str) -> Any:
-    measurement = (route.get("g3_measurements") or {}).get(name) or {}
-    measured = measurement.get("measured") or {}
-    return measured.get(key)
-
-
-def _z_band_state(route: Mapping[str, Any]) -> str:
-    """Render the G3-AMEND-01 z sanity band for one route."""
-    band = (
-        ((route.get("g3_measurements") or {}).get("bbox_ratio") or {}).get(
-            "measured"
-        )
-        or {}
-    ).get("height_band")
-    if not isinstance(band, dict):
-        return "-"
-    mesh_z_min = float(band.get("mesh_z_min_m"))
-    mesh_z_max = float(band.get("mesh_z_max_m"))
-    gt_z_min = float(band.get("gt_z_min_m"))
-    gt_z_max = float(band.get("gt_z_max_m"))
-    z_min_margin = float(band.get("z_min_margin_m"))
-    z_max_margin = float(band.get("z_max_margin_m"))
-    within = (
-        mesh_z_min >= gt_z_min - z_min_margin
-        and mesh_z_max <= gt_z_max + z_max_margin
-        and mesh_z_min <= gt_z_max
-        and gt_z_min <= mesh_z_max
-    )
-    return "within" if within else "outside"
-
-
 def _ab_markdown(
     artifact: Mapping[str, Any],
-    g3_report: Mapping[str, Any],
     routes: Sequence[Mapping[str, Any]],
     cfg: Mapping[str, Any],
     run_id: str | None,
 ) -> str:
-    thresholds = g3_report.get("reference_thresholds") or {}
-    smoke_frames = (cfg.get("windows") or {}).get("smoke") or []
-    gt_frames = g3_report.get("gt_frames") or ["-"]
+    full_frames = (cfg.get("windows") or {}).get("full") or []
 
     lines: list[str] = []
     lines.append("# Mesh reconstruction report")
@@ -241,9 +195,8 @@ def _ab_markdown(
     lines.append(f"- Generated: `{_utc_now()}`")
     lines.append(f"- Canonical run: `{run_id or '-'}` (route `{cfg.get('route')}`)")
     lines.append(
-        f"- Windows: smoke `{smoke_frames[0] if smoke_frames else '-'}-"
-        f"{smoke_frames[-1] if smoke_frames else '-'}`; "
-        f"full `{gt_frames[0]}-{gt_frames[-1]}`"
+        f"- Window: full `{full_frames[0] if full_frames else '-'}-"
+        f"{full_frames[-1] if full_frames else '-'}`"
     )
     lines.append(
         "- Frame and units: `W` (KITTI-360 world), metres; no transform, no "
@@ -290,76 +243,11 @@ def _ab_markdown(
             + " |"
         )
     lines.append("")
-    lines.append("## G3 diagnostics (full window; reference values are not enforced)")
-    lines.append("")
-    lines.append(
-        "| route | status | bbox ratio (x,y) | z band | components "
-        "| largest fraction | degenerate fraction |"
-    )
-    lines.append("|---|---|---|---|---|---|---|")
-    for route in routes:
-        ratio = _check_metric(route, "bbox_ratio", "ratio")
-        if isinstance(ratio, list):
-            ratio_text = ", ".join(
-                "-" if value is None else f"{float(value):.3f}" for value in ratio
-            )
-        else:
-            ratio_text = "-"
-        lines.append(
-            "| "
-            + " | ".join(
-                [
-                    _cell(route.get("route")),
-                    _cell(route.get("g3_status")),
-                    _cell(ratio_text),
-                    _cell(_z_band_state(route)),
-                    _cell(_check_metric(route, "components", "component_count")),
-                    _cell(_check_metric(route, "components", "largest_component_fraction")),
-                    _cell(_check_metric(route, "degenerate", "degenerate_fraction")),
-                ]
-            )
-            + " |"
-        )
-    lines.append("")
-    lines.append("## Frozen G3 definitions")
-    lines.append("")
-    amendment = g3_report.get("amendment") or {}
-    if amendment.get("id"):
-        lines.append(
-            f"- G3 amendment `{amendment.get('id')}` "
-            f"(approved {amendment.get('approved_at_utc') or '-'}): the GT extent "
-            "is the camera-visible static subset "
-            f"(`camera < {thresholds.get('gt_visible_camera_max', '-')}`); x/y "
-            "footprint plus a z sanity band; the largest-component reference is "
-            f"`{thresholds.get('largest_component_fraction_min', '-')}`."
-        )
-        lines.append("")
-    lines.append("Reference values (diagnostic only; not enforced):")
-    lines.append("")
-    for key in (
-        "bbox_ratio_min",
-        "bbox_ratio_max",
-        "bbox_axes",
-        "mesh_z_min_margin_m",
-        "mesh_z_max_margin_m",
-        "largest_component_fraction_min",
-        "degenerate_fraction_max",
-        "gt_visible_camera_max",
-    ):
-        if key in thresholds:
-            lines.append(f"- `{key}` = {thresholds[key]}")
-    lines.append("")
-    lines.append(
-        "- No independent MVS comparison: the canonical route densifies with "
-        "OpenMVS and meshes that cloud; no second MVS implementation was run."
-    )
-    lines.append("")
     return "\n".join(lines)
 
 
 def _handoff_markdown(
     artifact: Mapping[str, Any],
-    g3_report: Mapping[str, Any],
     run_id: str,
     asset_dir: Path,
     files: Mapping[str, str],
@@ -387,7 +275,6 @@ def _handoff_markdown(
             + str(artifact.get("sha256") or files.get("mesh.ply") or "-")
             + "`"
         ),
-        "- G3 diagnostics: recorded (no hard pass/fail criterion; see g3_report.json).",
         "",
         "## Consumer contract",
         "",
@@ -401,7 +288,6 @@ def _handoff_markdown(
 
 def write(
     artifact: Mapping[str, Any],
-    g3_report: Mapping[str, Any],
     routes: Sequence[Mapping[str, Any]],
     cfg: Mapping[str, Any],
     workdir: str,
@@ -423,7 +309,7 @@ def write(
     sources.discard(None)
     fallback_active = sources == {"openmvs_densify"}
 
-    ab_text = _ab_markdown(artifact, g3_report, routes, cfg, run_id)
+    ab_text = _ab_markdown(artifact, routes, cfg, run_id)
     ab_path = out_root / "ab_report.md"
     _write_text(ab_path, ab_text)
 
@@ -432,7 +318,7 @@ def write(
         destination = Path(asset_dir) if asset_dir else assets_root() / str(run_id)
         _write_text(
             handoff_path,
-            _handoff_markdown(artifact, g3_report, str(run_id), destination, {}),
+            _handoff_markdown(artifact, str(run_id), destination, {}),
         )
     elif handoff_path.exists():
         handoff_path.unlink()
@@ -443,7 +329,6 @@ def write(
         "run_id": run_id,
         "route_count": len(routes),
         "fallback_active": fallback_active,
-        "g3_status": g3_report.get("status") or "measured",
     }
 
 
@@ -471,7 +356,6 @@ def _manifest_file_hashes(manifest: Mapping[str, Any]) -> dict[str, str]:
 def promote(
     run_dir: str | Path,
     run_id: str,
-    g3_report: Mapping[str, Any],
     manifest_path: str | Path,
     *,
     assets: str | Path | None = None,
@@ -527,14 +411,6 @@ def promote(
             + "; ".join(mismatches)
         )
 
-    # The delivered manifest records the diagnostic measurements it was
-    # promoted with; there is no gate verdict.
-    delivered_manifest = json.loads((destination / MANIFEST_FILE).read_text(encoding="utf-8"))
-    delivered_manifest["g3"] = {
-        "status": g3_report.get("status") or "measured",
-        "measurements": g3_report.get("measurements") or {},
-        "report": g3_report,
-    }
     _write_json(destination / MANIFEST_FILE, delivered_manifest)
 
     checksummed = sorted(set(expected) | {MANIFEST_FILE})
@@ -560,7 +436,6 @@ def update_index(
     asset_dir: str | Path,
     run_id: str,
     manifest: Mapping[str, Any],
-    g3_report: Mapping[str, Any],
     *,
     assets: str | Path | None = None,
 ) -> Path:
@@ -586,7 +461,6 @@ def update_index(
         "vertex_count": manifest.get("vertex_count"),
         "triangle_count": manifest.get("triangle_count"),
         "frames": list((manifest.get("inputs") or {}).get("frames") or []),
-        "g3_status": g3_report.get("status") or "measured",
         "dense_backend": manifest.get("dense_backend"),
         "url": None,
         "download_sha256": None,
@@ -678,11 +552,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.workdir
         else out_root / "runs" / args.run_id / "full"
     )
-    g3_report_path = workdir / "g3_report.json"
-    g3_report = _read_json(g3_report_path)
-    if g3_report is None:
-        print(f"missing G3 report: {g3_report_path}", file=sys.stderr)
-        return 3
     run_dir = workdir / "canonical"
     manifest_path = run_dir / MANIFEST_FILE
     artifact = (_read_json(workdir / "stages" / "ingest.json") or {}).get("artifact")
@@ -702,7 +571,6 @@ def main(argv: list[str] | None = None) -> int:
 
     written = write(
         artifact,
-        g3_report,
         routes,
         cfg,
         str(workdir),
@@ -715,7 +583,6 @@ def main(argv: list[str] | None = None) -> int:
     promoted = promote(
         run_dir,
         args.run_id,
-        g3_report,
         manifest_path,
         assets=args.assets_root,
     )
@@ -723,7 +590,6 @@ def main(argv: list[str] | None = None) -> int:
         promoted["asset_dir"],
         args.run_id,
         promoted["manifest"],
-        g3_report,
         assets=args.assets_root,
     )
     print(f"asset_dir: {promoted['asset_dir']}")
