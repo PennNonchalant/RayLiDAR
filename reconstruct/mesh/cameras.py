@@ -285,10 +285,8 @@ def window_frames(
 ) -> WindowSpec:
     """Return a :class:`~reconstruct.mesh.contracts.WindowSpec`.
 
-    The window is derived from the loaded bundle, never from a hard-coded
-    segment: ``"smoke"`` means the first ten bundle frames and ``"full"`` means
-    every bundle frame.  An explicit list may also be supplied; it is validated
-    against the bundle and the pose contract.
+    The window is derived from the loaded bundle; an explicit list may also be
+    supplied.
     """
     if isinstance(name_or_frames, str):
         if name_or_frames != "full":

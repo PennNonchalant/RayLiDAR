@@ -1,8 +1,8 @@
 """Stage dispatch for the Phase-4 reconstruction pipeline.
 
-The pipeline is a table of six stages.  Each stage is a pure function of the
+The pipeline is a table of four stages.  Each stage is a pure function of the
 context keys it declares plus files under ``workdir``; there is no global
-mutable state.  Later plans add stage modules, never new CLI flags.
+mutable state.
 """
 
 from __future__ import annotations

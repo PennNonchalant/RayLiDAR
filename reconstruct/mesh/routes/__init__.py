@@ -1,13 +1,4 @@
-"""Lazy route resolution plus the pipeline ``build`` stage entry.
-
-Route modules import the OpenMVS helpers lazily, so the package never imports
-them eagerly.  A missing implementation is reported as
-:class:`RouteUnavailable` with the underlying reason.
-
-Route selection is *config only*: the YAML ``route:`` value (or an explicit
-``--route`` override for a single run) is the sole input.  No code path
-hard-codes a route.
-"""
+"""The pipeline ``build`` stage for the canonical COLMAP -> OpenMVS route."""
 
 from __future__ import annotations
 
