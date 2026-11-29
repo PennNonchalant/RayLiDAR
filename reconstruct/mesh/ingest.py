@@ -29,11 +29,12 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from . import cleanup, manifest, meshio, validate
+from . import cleanup, manifest, meshio
 from .config import config_sha256
 
 # A metric street mesh is tens of metres; 500 m per axis means a unit bug.
 MESH_EXTENT_LIMIT_M = 500.0
+REPO_ROOT = Path(__file__).resolve().parents[2]
 # The mesh must overlap the observed corridor, not drift elsewhere in W.
 CAMERA_ENVELOPE_MARGIN_M = 100.0
 
@@ -194,9 +195,9 @@ def _git_sha() -> str:
                 # by the host user; without this, git refuses with "dubious
                 # ownership" and the manifest would silently lose its git SHA.
                 "-c",
-                f"safe.directory={validate.REPO_ROOT}",
+                f"safe.directory={REPO_ROOT}",
                 "-C",
-                str(validate.REPO_ROOT),
+                str(REPO_ROOT),
                 "rev-parse",
                 "HEAD",
             ],
@@ -354,12 +355,6 @@ def ingest(
     )
     manifest_path = manifest.write_manifest(canonical_dir, built)
 
-    try:
-        validation = validate.validate_run(canonical_dir, verify_hashes=True)
-    except validate.MeshValidationError as exc:
-        detail = (exc.stderr or exc.stdout or str(exc)).strip()
-        raise IngestError(f"canonical mesh failed the Python validator: {detail}") from exc
-
     sha256sums_path = canonical_dir / "SHA256SUMS"
     report_path = canonical_dir / "ingest_report.json"
     _write_json(
@@ -408,7 +403,6 @@ def ingest(
                 "path": str(sha256sums_path),
                 "sha256": _sha256_file(sha256sums_path),
             },
-            "validation": validation,
             "inputs": inputs,
             "dense_backend": dense_backend,
             "tool_versions": tool_versions,

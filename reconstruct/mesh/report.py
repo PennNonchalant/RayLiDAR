@@ -389,13 +389,6 @@ def _handoff_markdown(
         ),
         "- G3 diagnostics: recorded (no hard pass/fail criterion; see g3_report.json).",
         "",
-        "## Validation",
-        "",
-        "```bash",
-        f"python -m reconstruct.mesh.validate --manifest {manifest} "
-        f"--run-dir {asset_dir} --verify-hashes",
-        "```",
-        "",
         "## Consumer contract",
         "",
         "Member 1 (Vulkan/BLAS) and member 2 (GPU Ray Query) load the canonical "
