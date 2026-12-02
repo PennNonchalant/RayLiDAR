@@ -1,9 +1,9 @@
 # reconstruct
 
 Self-contained KITTI-360 reconstruction and evaluation pipeline. The package is
-pure Python (plus external reconstruction binaries such as COLMAP, OpenMVS,
-COLMAP, OpenMVS, and the official 3DGS/2DGS code) and is independent of the C++ Vulkan
-runtime in `src/`.
+pure Python (plus external reconstruction binaries such as COLMAP, OpenMVS, and
+the official 3DGS/2DGS code) and is independent of the C++ Vulkan runtime in
+`src/`.
 
 ```
 reconstruct/
@@ -11,8 +11,7 @@ reconstruct/
 ├── mesh/              # COLMAP -> OpenMVS -> canonical PLY/GLB/OBJ
 ├── gaussians/         # 3DGS vs 2DGS training, rendering, hits, report
 ├── eval/              # Phase-3 metrics (range, miss, coverage, P/R/F, Chamfer)
-├── pipeline/          # full preprocess -> reconstruct -> evaluate -> package scripts
-└── test/              # local end-to-end checks (gitignored, never committed)
+└── pipeline/          # full preprocess -> reconstruct -> evaluate -> package scripts
 ```
 
 ## Quick start
@@ -81,5 +80,4 @@ python -m reconstruct.eval real \
 
 ## Tracking
 
-`reconstruct/test/` is deliberately untracked (see `reconstruct/.gitignore`);
-local end-to-end scripts and their outputs never enter the repository.
+Local test scripts and their outputs are not part of the repository.

@@ -1,8 +1,8 @@
 """Stage dispatch for the Phase-4 reconstruction pipeline.
 
-The pipeline is a table of six stages.  Each stage is a pure function of the
+The pipeline is a table of four stages.  Each stage is a pure function of the
 context keys it declares plus files under ``workdir``; there is no global
-mutable state.  Later plans add stage modules, never new CLI flags.
+mutable state.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping
 
 from .config import config_sha256, load_config
 from .contracts import WindowSpec
-from .routes import ROUTES, RouteUnavailable, resolve_route, route_stages
+from .routes import build
 
 
 class StageUnavailable(RuntimeError):
@@ -34,21 +34,15 @@ STAGES: dict[str, str] = {
     "model": "reconstruct.mesh.colmap_model:run",
     "build": "reconstruct.mesh.routes:build",
     "ingest": "reconstruct.mesh.ingest:ingest",
-    "gate": "reconstruct.mesh.g3:evaluate",
     "report": "reconstruct.mesh.report:write",
 }
 
-STAGE_ORDER: tuple[str, ...] = ("model", "build", "ingest", "gate", "report")
+STAGE_ORDER: tuple[str, ...] = ("model", "build", "ingest", "report")
 
 
-def stage_sequence(route_name: str) -> tuple[str, ...]:
-    """Return the stages a route actually runs, in order.
-
-    The canonical route densifies inside its own ``build`` stage. ``report`` is
-    always last.
-    """
-    prefix = tuple(stage for stage in route_stages(route_name) if stage in STAGES)
-    return prefix + ("ingest", "gate", "report")
+def stage_sequence() -> tuple[str, ...]:
+    """Return the canonical stages in order."""
+    return ("model", "build", "ingest", "report")
 
 
 # Which context key receives the stage's own result payload.
@@ -56,7 +50,6 @@ STAGE_CONTEXT_KEYS: dict[str, str | None] = {
     "model": "colmap_result",
     "build": "route_result",
     "ingest": "artifact",
-    "gate": "g3_report",
     "report": None,
 }
 
@@ -73,7 +66,6 @@ CONTEXT_KEYS: tuple[str, ...] = (
     "colmap_result",
     "route_result",
     "artifact",
-    "g3_report",
     "routes",
 )
 
@@ -178,7 +170,6 @@ def _build_context(
         "colmap_result": None,
         "route_result": None,
         "artifact": None,
-        "g3_report": None,
         "routes": [],
     }
 
@@ -201,8 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", required=True, help="route config YAML")
     parser.add_argument("--stage", help="run exactly this stage")
-    parser.add_argument("--window", choices=("smoke", "full"), default="smoke")
-    parser.add_argument("--route", help="override the config route for this run")
+    parser.add_argument("--window", choices=("full",), default="full")
     parser.add_argument("--workdir", help="run workspace (default: out_root/runs/...)")
     parser.add_argument("--run-id", help="stable run identifier")
     parser.add_argument(
@@ -216,11 +206,6 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         cfg = load_config(args.config)
-        if args.route:
-            if args.route not in ROUTES:
-                raise RouteUnavailable(f"unknown route: {args.route}")
-            cfg = dict(cfg)
-            cfg["route"] = args.route
 
         if args.stage == "config-check":
             print(config_sha256(cfg))
@@ -235,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         ctx = _build_context(cfg, args.window, workdir, run_id, _load_env_report(cfg))
         _load_previous_stages(ctx, workdir)
 
-        sequence = stage_sequence(cfg["route"])
+        sequence = stage_sequence()
 
         if args.stop_before:
             if args.stop_before not in STAGES:
@@ -261,7 +246,6 @@ def main(argv: list[str] | None = None) -> int:
     except (
         StageUnavailable,
         StageContractError,
-        RouteUnavailable,
         ValueError,
     ) as exc:
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)

@@ -285,19 +285,13 @@ def window_frames(
 ) -> WindowSpec:
     """Return a :class:`~reconstruct.mesh.contracts.WindowSpec`.
 
-    The window is derived from the loaded bundle, never from a hard-coded
-    segment: ``"smoke"`` means the first ten bundle frames and ``"full"`` means
-    every bundle frame.  An explicit list may also be supplied; it is validated
-    against the bundle and the pose contract.
+    The window is derived from the loaded bundle; an explicit list may also be
+    supplied.
     """
     if isinstance(name_or_frames, str):
-        name = name_or_frames
-        if name == "smoke":
-            frames = tuple(bundle.frames[:10])
-        elif name == "full":
-            frames = tuple(bundle.frames)
-        else:
-            raise BundleError(f"unknown window: {name!r}")
+        if name_or_frames != "full":
+            raise BundleError(f"unknown window: {name_or_frames!r}")
+        frames = tuple(bundle.frames)
     else:
         frames = tuple(int(frame) for frame in name_or_frames)
         if not frames:
@@ -306,7 +300,7 @@ def window_frames(
             WindowSpec("window", frames)
         except ValueError as exc:
             raise BundleError(f"window_frames: invalid window: {exc}") from exc
-        name = "smoke" if len(frames) == 10 else "full" if len(frames) == len(bundle.frames) else "window"
+    name = "full"
 
     missing = [frame for frame in frames if frame not in bundle.frames_by_id]
     if missing:
