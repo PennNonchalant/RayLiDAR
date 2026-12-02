@@ -438,6 +438,7 @@ int main(int argc, char *argv[])
             RunGaussianRayQuerySmoke(context, gaussianShader, {.PrefixAlphaBound = false}, 0, proxyShader);
             RunGaussianRayQuerySmoke(context, gaussianShader, {.CandidateAlphaBound = false, .PrefixAlphaBound = false},
                                      0, proxyShader);
+            RunGaussianRayQuerySmoke(context, gaussianShader, {.TMaxBound = false}, 0, proxyShader);
             RunGaussianRayQuerySmoke(context, gaussianShader, {}, 0, {});
             RunGaussianRayQuerySmoke(context, gaussianShader, {}, 2, {});
         }

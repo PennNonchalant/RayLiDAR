@@ -84,6 +84,7 @@ void PrintUsage(std::ostream &out)
         << "                                 gpu requires GPU proxies, single skips Morton\n"
         << "  --gaussian-chunk-size <log2>    0 for all rays (default), positive log2 for 2^log2 rays per chunk\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
+        << "  --tmax-bound <on|off>           toggle all dynamic TMax bounds (default on, off overrides alpha flags)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
         << "  --prefix-alpha-bound <on|off>    tighten using a candidate prefix (default on)\n";
 }
@@ -176,6 +177,10 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         {
             options.PruneGaussians = value == "on";
         }
+        else if (flag == "--tmax-bound" && (value == "on" || value == "off"))
+        {
+            options.GaussianOptions.TMaxBound = value == "on";
+        }
         else if (flag == "--candidate-alpha-bound" && (value == "on" || value == "off"))
         {
             options.GaussianOptions.CandidateAlphaBound = value == "on";
@@ -200,13 +205,14 @@ std::optional<Options> ParseOptions(std::span<char *> args)
 void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options, bool gpuMorton)
 {
     const auto mortonBackend = gpuMorton ? "GPU" : "CPU";
+    const auto &trace = options.GaussianOptions;
     std::cout << "Gaussian BLASes:    " << scene.BlasCount() << " (up to " << scene.GaussiansPerBatch()
               << " splats each)\n"
               << "Gaussian proxy generation: " << (options.GpuGaussianProxy ? "GPU" : "CPU") << '\n'
               << "Gaussian Morton:    " << (scene.GaussianIndexStride() == 0 ? "off" : mortonBackend) << '\n'
-              << "Gaussian trace:     K=" << options.GaussianOptions.HitBatchSize
-              << ", candidate alpha bound=" << (options.GaussianOptions.CandidateAlphaBound ? "on" : "off")
-              << ", prefix alpha bound=" << (options.GaussianOptions.PrefixAlphaBound ? "on" : "off") << '\n'
+              << "Gaussian trace:     K=" << trace.HitBatchSize << ", TMax bound=" << (trace.TMaxBound ? "on" : "off")
+              << ", candidate alpha bound=" << (trace.TMaxBound && trace.CandidateAlphaBound ? "on" : "off")
+              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n'
               << "Gaussian chunk size: "
               << (options.GaussianChunkSize == 0 ? "all" : std::to_string(options.GaussianChunkSize)) << '\n';
 }
