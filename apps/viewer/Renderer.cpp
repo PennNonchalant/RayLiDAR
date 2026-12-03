@@ -1,25 +1,21 @@
 #include "Renderer.h"
 
 #include "Camera.h"
-#include "vulkan/CommandContext.h"
-#include "vulkan/Synchronization.h"
+#include "Scene.h"
 #include "vulkan/VulkanContext.h"
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace raylidar::viewer
 {
 namespace
 {
 constexpr std::array kClearColor{0.0f, 0.0f, 0.0f, 1.0f};
-constexpr std::array<std::uint8_t, 4> kDefaultMeshColor{140, 140, 140, 255};
 constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
     {5.0f, 0.0f, 0.0f},
     {-2.0f, 2.0f, 0.0f},
@@ -27,7 +23,7 @@ constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
     {-2.0f, 0.0f, 2.0f},
 }};
 constexpr std::array<std::uint32_t, 12> kLidarMarkerIndices{0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2};
-constexpr std::array<std::uint8_t, 4> kLidarMarkerColor{255, 102, 14, 255};
+constexpr std::array<std::uint8_t, 3> kLidarMarkerColor{255, 102, 14};
 constexpr std::array kLidarMarkerColors{kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor};
 constexpr vk::ImageSubresourceRange kDepthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
 constexpr auto kDepthStages =
@@ -41,13 +37,6 @@ vk::Format SelectDepthFormat(const vulkan::VulkanContext &context)
                : vk::Format::eD16Unorm;
 }
 
-vulkan::Buffer MakeUploadBuffer(const vulkan::VulkanContext &context, std::span<const std::byte> bytes)
-{
-    vulkan::Buffer staging(context,
-                           {bytes.size(), vk::BufferUsageFlagBits::eTransferSrc, vulkan::BufferMemoryUsage::Upload});
-    staging.Write(bytes);
-    return staging;
-}
 } // namespace
 
 Renderer::DepthAttachment::DepthAttachment(const vulkan::VulkanContext &context, vk::Extent2D extent, vk::Format format)
@@ -98,7 +87,7 @@ Renderer::DepthAttachment::~DepthAttachment() noexcept
 Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory)
     : m_context(context), m_vertexShader(context, shaderDirectory / "MeshVertex.spv"),
       m_fragmentShader(context, shaderDirectory / "MeshFragment.spv"),
-      m_lidarMarker(UploadMesh(kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors)),
+      m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors),
       m_depthFormat(SelectDepthFormat(context))
 {
     const auto &device = context.Device();
@@ -128,55 +117,7 @@ Renderer::~Renderer() noexcept
     }
 }
 
-void Renderer::SetMesh(std::span<const std::array<float, 3>> positions, std::span<const std::uint32_t> indices,
-                       std::span<const std::array<std::uint8_t, 3>> vertexColors)
-{
-    std::vector<std::array<std::uint8_t, 4>> colors(positions.size(), kDefaultMeshColor);
-    for (std::size_t index = 0; index < vertexColors.size(); ++index)
-    {
-        const auto &rgb = vertexColors[index];
-        colors[index] = {rgb[0], rgb[1], rgb[2], 255};
-    }
-
-    WaitForFrame();
-    m_mesh.emplace(UploadMesh(positions, indices, colors));
-}
-
-Renderer::MeshBuffers Renderer::UploadMesh(std::span<const std::array<float, 3>> positions,
-                                           std::span<const std::uint32_t> indices,
-                                           std::span<const std::array<std::uint8_t, 4>> colors)
-{
-    const auto positionBytes = std::as_bytes(positions);
-    const auto colorBytes = std::as_bytes(colors);
-    const auto indexBytes = std::as_bytes(indices);
-    constexpr auto vertexUsage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eVertexBuffer;
-    constexpr auto indexUsage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eIndexBuffer;
-    MeshBuffers mesh{vulkan::Buffer(m_context, {positionBytes.size(), vertexUsage}),
-                     vulkan::Buffer(m_context, {colorBytes.size(), vertexUsage}),
-                     vulkan::Buffer(m_context, {indexBytes.size(), indexUsage}),
-                     static_cast<std::uint32_t>(indices.size())};
-
-    const std::array staging{
-        MakeUploadBuffer(m_context, positionBytes),
-        MakeUploadBuffer(m_context, colorBytes),
-        MakeUploadBuffer(m_context, indexBytes),
-    };
-    vulkan::CommandContext upload(m_context);
-    const auto &commands = upload.Begin();
-    commands.copyBuffer(staging[0].Handle(), mesh.Positions.Handle(), vk::BufferCopy(0, 0, positionBytes.size()));
-    commands.copyBuffer(staging[1].Handle(), mesh.Colors.Handle(), vk::BufferCopy(0, 0, colorBytes.size()));
-    commands.copyBuffer(staging[2].Handle(), mesh.Indices.Handle(), vk::BufferCopy(0, 0, indexBytes.size()));
-    vulkan::RecordMemoryBarrier(commands, vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite,
-                                vk::PipelineStageFlagBits2::eVertexAttributeInput |
-                                    vk::PipelineStageFlagBits2::eIndexInput,
-                                vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eIndexRead);
-    upload.End();
-    upload.SubmitAndWait();
-    return mesh;
-}
-
-void Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera,
-                         const simulation::Transform &localFromSensor)
+void Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene)
 {
     WaitForFrame();
     if (!m_swapchain || m_recreateSwapchain || framebufferExtent != m_framebufferExtent)
@@ -192,7 +133,7 @@ void Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera,
     }
 
     m_commandPool.reset();
-    RecordFrame(image, camera, localFromSensor);
+    RecordFrame(image, camera, scene);
     Submit(image);
     const auto presentResult = m_swapchain->Present(image.ImageIndex);
     m_recreateSwapchain = image.Result == vk::Result::eSuboptimalKHR || presentResult == vk::Result::eSuboptimalKHR ||
@@ -242,8 +183,7 @@ void Renderer::WaitForFrame()
     }
 }
 
-void Renderer::RecordFrame(const AcquireResult &image, const Camera &camera,
-                           const simulation::Transform &localFromSensor)
+void Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene)
 {
     m_commandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
 
@@ -296,19 +236,13 @@ void Renderer::RecordFrame(const AcquireResult &image, const Camera &camera,
     m_commandBuffer.setScissor(0, renderArea);
     m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_pipeline->Handle());
     const auto viewProjection = camera.ViewProjectionMatrix(width / height);
-    const auto drawMesh = [this](const MeshBuffers &mesh, const glm::mat4 &transform) {
+    const auto drawMesh = [this](const Mesh &mesh, const glm::mat4 &transform) {
         m_commandBuffer.pushConstants<glm::mat4>(m_pipeline->Layout(), vk::ShaderStageFlagBits::eVertex, 0, transform);
-        const std::array vertexBuffers{mesh.Positions.Handle(), mesh.Colors.Handle()};
-        constexpr std::array<vk::DeviceSize, 2> offsets{};
-        m_commandBuffer.bindVertexBuffers(0, vertexBuffers, offsets);
-        m_commandBuffer.bindIndexBuffer(mesh.Indices.Handle(), 0, vk::IndexType::eUint32);
-        m_commandBuffer.drawIndexed(mesh.IndexCount, 1, 0, 0, 0);
+        mesh.RecordDraw(m_commandBuffer);
     };
-    drawMesh(*m_mesh, viewProjection);
+    drawMesh(scene.Geometry(), viewProjection);
 
-    const auto &x = localFromSensor[0];
-    const auto &y = localFromSensor[1];
-    const auto &z = localFromSensor[2];
+    const auto [x, y, z] = scene.LocalFromSensor();
     const glm::mat4 sensorModel{
         {x[0], y[0], z[0], 0.0f},
         {x[1], y[1], z[1], 0.0f},

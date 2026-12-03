@@ -5,7 +5,10 @@ add_executable(raylidar_viewer
     main.cpp
     Camera.cpp
     CameraController.cpp
+    Lidar.cpp
+    Mesh.cpp
     Renderer.cpp
+    Scene.cpp
     Swapchain.cpp
 )
 

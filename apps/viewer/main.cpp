@@ -1,16 +1,13 @@
 #include "Camera.h"
 #include "CameraController.h"
 #include "Renderer.h"
-#include "simulation/KittiBundle.h"
-#include "simulation/PlyIO.h"
-#include "simulation/SceneCoordinates.h"
+#include "Scene.h"
 #include "vulkan/VulkanContext.h"
 
 #include <GLFW/glfw3.h>
 #include <glm/geometric.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,7 +15,6 @@
 #include <filesystem>
 #include <memory>
 #include <numbers>
-#include <span>
 #include <stdexcept>
 
 namespace raylidar::viewer
@@ -45,15 +41,8 @@ class GlfwSession
     GlfwSession &operator=(const GlfwSession &) = delete;
 };
 
-Camera MakeSceneCamera(std::span<const std::array<float, 3>> positions)
+Camera MakeSceneCamera(float radius)
 {
-    float radiusSquared = 0.0f;
-    for (const auto &position : positions)
-    {
-        const glm::vec3 offset(position[0], position[1], position[2]);
-        radiusSquared = std::max(radiusSquared, glm::dot(offset, offset));
-    }
-    const float radius = std::sqrt(radiusSquared);
     const float distance = 2.9f * radius;
     const auto forward = glm::normalize(glm::vec3{1.0f, 0.65f, -0.55f});
 
@@ -66,43 +55,22 @@ Camera MakeSceneCamera(std::span<const std::array<float, 3>> positions)
     return camera;
 }
 
-void UpdateLidarPose(GLFWwindow &window, double deltaSeconds, simulation::Matrix4d &worldFromSensor)
+void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
 {
     const auto turn = glfwGetKey(&window, GLFW_KEY_LEFT) - glfwGetKey(&window, GLFW_KEY_RIGHT);
     const auto travel = glfwGetKey(&window, GLFW_KEY_UP) - glfwGetKey(&window, GLFW_KEY_DOWN);
     constexpr double radiansPerSecond = std::numbers::pi / 2.0;
     if (turn != 0)
     {
-        const double yaw =
-            std::atan2(worldFromSensor[1][0], worldFromSensor[0][0]) + turn * radiansPerSecond * deltaSeconds;
-        const double cosine = std::cos(yaw);
-        const double sine = std::sin(yaw);
-        worldFromSensor[0][0] = cosine;
-        worldFromSensor[0][1] = -sine;
-        worldFromSensor[1][0] = sine;
-        worldFromSensor[1][1] = cosine;
+        lidar.Turn(turn * radiansPerSecond * deltaSeconds);
     }
 
     constexpr double metersPerSecond = 15.0;
-    const double distance = travel * metersPerSecond * deltaSeconds;
-    worldFromSensor[0][3] += distance * worldFromSensor[0][0];
-    worldFromSensor[1][3] += distance * worldFromSensor[1][0];
+    lidar.MoveForward(travel * metersPerSecond * deltaSeconds);
 }
 
 void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::path &shaderDirectory)
 {
-    const auto mesh = simulation::PlyIO::LoadMesh(meshPath);
-    const auto sceneOrigin = simulation::BoundingBoxCenter(mesh.Positions);
-    const auto positions = simulation::ToLocalFloat(mesh.Positions, sceneOrigin);
-    auto camera = MakeSceneCamera(positions);
-    CameraController cameraController;
-    simulation::Matrix4d worldFromSensor{{
-        {1.0, 0.0, 0.0, sceneOrigin[0]},
-        {0.0, 1.0, 0.0, sceneOrigin[1]},
-        {0.0, 0.0, 1.0, sceneOrigin[2] + 1.8},
-        {0.0, 0.0, 0.0, 1.0},
-    }};
-
     const GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
@@ -135,8 +103,10 @@ void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::pat
     };
 
     const vulkan::VulkanContext context(description);
+    auto scene = Scene::Load(context, meshPath);
+    auto camera = MakeSceneCamera(scene.Radius());
+    CameraController cameraController;
     Renderer renderer(context, shaderDirectory);
-    renderer.SetMesh(positions, mesh.Indices, mesh.VertexColors);
     double previousTime = glfwGetTime();
     while (!glfwWindowShouldClose(window.get()))
     {
@@ -155,10 +125,8 @@ void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::pat
             continue;
         }
 
-        UpdateLidarPose(*window, deltaSeconds, worldFromSensor);
-        const auto localFromSensor = simulation::ToLocalTransform(worldFromSensor, sceneOrigin);
-        renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera,
-                           localFromSensor);
+        UpdateLidar(*window, deltaSeconds, scene.Sensor());
+        renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene);
         glfwPollEvents();
     }
 }
