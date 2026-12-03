@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rt/GaussianScene.h"
+#include "rt/TraceTypes.h"
 
 #include <array>
 #include <cstddef>
@@ -19,6 +19,7 @@ struct MeshData
 {
     std::vector<std::array<double, 3>> Positions;
     std::vector<std::uint32_t> Indices;
+    std::vector<std::array<std::uint8_t, 3>> VertexColors;
 };
 
 struct GaussianLoadStats
@@ -29,6 +30,13 @@ struct GaussianLoadStats
     std::size_t RemovedScale = 0;
 };
 
+struct GaussianData
+{
+    std::vector<rt::Gaussian> Splats;
+    std::vector<std::array<float, 3>> Colors;
+    GaussianLoadStats Stats{};
+};
+
 class PlyIO
 {
   public:
@@ -36,9 +44,7 @@ class PlyIO
     static MeshData LoadMesh(const std::filesystem::path &path);
 
     [[nodiscard]]
-    static std::vector<rt::Gaussian> LoadGaussians(const std::filesystem::path &path,
-                                                   const std::array<double, 3> &origin, bool prune = true,
-                                                   GaussianLoadStats *stats = nullptr);
+    static GaussianData LoadGaussians(const std::filesystem::path &path, bool prune = true);
 
     static void WritePointCloud(const std::filesystem::path &path, std::span<const std::array<float, 3>> points);
 };

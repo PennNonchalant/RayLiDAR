@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.29)
+
+option(RAYLIDAR_BUILD_VIEWER "Build the Vulkan Viewer" OFF)
+if(RAYLIDAR_BUILD_VIEWER)
+    list(APPEND VCPKG_MANIFEST_FEATURES viewer)
+endif()
+
 project(RayLiDAR VERSION 0.1.0 LANGUAGES CXX)
 
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -23,6 +29,10 @@ add_subdirectory(src)
 add_subdirectory(apps/cli)
 
 include(cmake/SlangShaders.cmake)
+
+if(RAYLIDAR_BUILD_VIEWER)
+    add_subdirectory(apps/viewer)
+endif()
 
 add_executable(raylidar_smoke
     apps/smoke/main.cpp
@@ -58,8 +68,13 @@ target_link_libraries(raylidar_kitti_eval PRIVATE
     raylidar_simulation
 )
 
-foreach(target IN ITEMS raylidar_vulkan raylidar_rt raylidar_simulation raylidar raylidar_cli raylidar_smoke
-                        raylidar_lidar_test raylidar_kitti_eval raylidar_api_test)
+set(warning_targets raylidar_vulkan raylidar_rt raylidar_simulation raylidar raylidar_cli raylidar_smoke
+                    raylidar_lidar_test raylidar_kitti_eval raylidar_api_test)
+if(RAYLIDAR_BUILD_VIEWER)
+    list(APPEND warning_targets raylidar_viewer)
+endif()
+
+foreach(target IN LISTS warning_targets)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /utf-8)
     else()

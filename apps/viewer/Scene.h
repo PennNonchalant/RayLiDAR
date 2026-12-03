@@ -1,0 +1,46 @@
+#pragma once
+#include "Camera.h"
+#include "Lidar.h"
+#include "Mesh.h"
+
+#include <array>
+#include <filesystem>
+
+namespace raylidar::viewer
+{
+class Scene
+{
+  public:
+    [[nodiscard]]
+    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile);
+
+    [[nodiscard]]
+    const Mesh &Geometry() const noexcept
+    {
+        return m_mesh;
+    }
+
+    [[nodiscard]]
+    Camera InitialCamera() const noexcept
+    {
+        return m_initialCamera;
+    }
+
+    [[nodiscard]]
+    Lidar &Sensor() noexcept
+    {
+        return m_lidar;
+    }
+
+    [[nodiscard]]
+    simulation::Transform LocalFromSensor() const;
+
+  private:
+    Scene(const std::array<double, 3> &origin, Mesh mesh, const Camera &initialCamera, const Lidar &lidar);
+
+    std::array<double, 3> m_origin{};
+    Mesh m_mesh;
+    Camera m_initialCamera;
+    Lidar m_lidar;
+};
+} // namespace raylidar::viewer

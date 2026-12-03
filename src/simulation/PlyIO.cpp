@@ -1,6 +1,7 @@
 #include "PlyIO.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -193,20 +194,41 @@ MeshData PlyIO::LoadMesh(const std::filesystem::path &path)
 
     MeshData mesh;
     Cursor cursor(bytes);
+    constexpr std::array<std::string_view, 3> colorNames{"red", "green", "blue"};
 
     for (const auto &element : header.Elements)
     {
         const bool isVertex = element.Name == "vertex";
         const bool isFace = element.Name == "face";
+        std::array<const PlyHeader::Property *, 3> colorProperties{};
+        bool hasColors = false;
 
         if (isVertex)
         {
             mesh.Positions.reserve(element.Count);
+            for (std::size_t channel = 0; channel < colorNames.size(); ++channel)
+            {
+                const auto name = colorNames[channel];
+                const auto property =
+                    std::ranges::find_if(element.Properties, [name](const PlyHeader::Property &entry) {
+                        return entry.Name == name && !entry.IsList && (entry.Type == "uchar" || entry.Type == "uint8");
+                    });
+                if (property != element.Properties.end())
+                {
+                    colorProperties[channel] = &*property;
+                }
+            }
+            hasColors = std::ranges::all_of(colorProperties, [](const auto *property) { return property != nullptr; });
+            if (hasColors)
+            {
+                mesh.VertexColors.reserve(element.Count);
+            }
         }
 
         for (std::size_t item = 0; item < element.Count; ++item)
         {
             std::array<double, 3> position{};
+            std::array<std::uint8_t, 3> color{};
 
             for (const auto &property : element.Properties)
             {
@@ -250,12 +272,25 @@ MeshData PlyIO::LoadMesh(const std::filesystem::path &path)
                     {
                         position[2] = value;
                     }
+                    else if (hasColors)
+                    {
+                        const auto channel = std::ranges::find(colorProperties, &property);
+                        if (channel != colorProperties.end())
+                        {
+                            color[static_cast<std::size_t>(channel - colorProperties.begin())] =
+                                static_cast<std::uint8_t>(value);
+                        }
+                    }
                 }
             }
 
             if (isVertex)
             {
                 mesh.Positions.push_back(position);
+                if (hasColors)
+                {
+                    mesh.VertexColors.push_back(color);
+                }
             }
         }
     }
@@ -276,8 +311,7 @@ MeshData PlyIO::LoadMesh(const std::filesystem::path &path)
     return mesh;
 }
 
-std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path, const std::array<double, 3> &origin,
-                                               bool prune, GaussianLoadStats *stats)
+GaussianData PlyIO::LoadGaussians(const std::filesystem::path &path, bool prune)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file)
@@ -301,14 +335,18 @@ std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path
         }
     }
 
-    const auto propertyIndex = [&vertex, &path](std::string_view name) {
-        const auto found = std::find_if(vertex.Properties.begin(), vertex.Properties.end(),
-                                        [name](const auto &property) { return property.Name == name; });
-        if (found == vertex.Properties.end())
+    const auto missingProperty = vertex.Properties.size();
+    const auto findProperty = [&vertex](std::string_view name) {
+        const auto found = std::ranges::find(vertex.Properties, name, &PlyHeader::Property::Name);
+        return static_cast<std::size_t>(found - vertex.Properties.begin());
+    };
+    const auto propertyIndex = [&path, &findProperty, missingProperty](std::string_view name) {
+        const auto index = findProperty(name);
+        if (index == missingProperty)
         {
             throw std::runtime_error("Missing Gaussian PLY property " + std::string(name) + ": " + path.string());
         }
-        return static_cast<std::size_t>(found - vertex.Properties.begin());
+        return index;
     };
 
     const std::array positionIndices{propertyIndex("x"), propertyIndex("y"), propertyIndex("z")};
@@ -317,18 +355,19 @@ std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path
     const auto scaleVIndex = propertyIndex("scale_1");
     const auto [wIndex, xIndex, yIndex, zIndex] =
         std::array{propertyIndex("rot_0"), propertyIndex("rot_1"), propertyIndex("rot_2"), propertyIndex("rot_3")};
+    const std::array colorIndices{findProperty("f_dc_0"), findProperty("f_dc_1"), findProperty("f_dc_2")};
+    const bool hasColors = std::ranges::find(colorIndices, missingProperty) == colorIndices.end();
 
     std::vector<float> record(vertex.Properties.size());
     const auto recordSize = static_cast<std::streamsize>(record.size() * sizeof(float));
-
-    if (stats != nullptr)
+    GaussianData data;
+    data.Stats.Input = vertex.Count;
+    data.Splats.reserve(vertex.Count);
+    if (hasColors)
     {
-        *stats = {};
-        stats->Input = vertex.Count;
+        data.Colors.reserve(vertex.Count);
     }
 
-    std::vector<rt::Gaussian> gaussians;
-    gaussians.reserve(vertex.Count);
     for (std::size_t vertexIndex = 0; vertexIndex < vertex.Count; ++vertexIndex)
     {
         if (!file.read(reinterpret_cast<char *>(record.data()), recordSize))
@@ -337,12 +376,6 @@ std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path
         }
 
         rt::Gaussian gaussian;
-        for (std::size_t axis = 0; axis < gaussian.Center.size(); ++axis)
-        {
-            const double worldPosition = record[positionIndices[axis]];
-            gaussian.Center[axis] = static_cast<float>(worldPosition - origin[axis]);
-        }
-
         gaussian.Opacity = 1.0f / (1.0f + std::exp(-record[opacityIndex]));
         gaussian.SigmaU = std::exp(record[scaleUIndex]);
         gaussian.SigmaV = std::exp(record[scaleVIndex]);
@@ -353,15 +386,13 @@ std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path
             const bool removeScale = std::max(gaussian.SigmaU, gaussian.SigmaV) > kGaussianPruneMaxScale;
             if (removeOpacity || removeScale)
             {
-                if (stats != nullptr)
-                {
-                    stats->RemovedOpacity += removeOpacity ? 1 : 0;
-                    stats->RemovedScale += removeScale ? 1 : 0;
-                }
+                data.Stats.RemovedOpacity += removeOpacity ? 1 : 0;
+                data.Stats.RemovedScale += removeScale ? 1 : 0;
                 continue;
             }
         }
 
+        gaussian.Center = {record[positionIndices[0]], record[positionIndices[1]], record[positionIndices[2]]};
         const double rawW = record[wIndex];
         const double rawX = record[xIndex];
         const double rawY = record[yIndex];
@@ -374,14 +405,18 @@ std::vector<rt::Gaussian> PlyIO::LoadGaussians(const std::filesystem::path &path
 
         gaussian.AxisU = {1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z), 2.0f * (x * z - w * y)};
         gaussian.AxisV = {2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)};
-        gaussians.push_back(gaussian);
-        if (stats != nullptr)
+        data.Splats.push_back(gaussian);
+        if (hasColors)
         {
-            ++stats->Kept;
+            constexpr float shDcScale = 0.28209479177387814f;
+            data.Colors.push_back({0.5f + shDcScale * record[colorIndices[0]],
+                                   0.5f + shDcScale * record[colorIndices[1]],
+                                   0.5f + shDcScale * record[colorIndices[2]]});
         }
     }
 
-    return gaussians;
+    data.Stats.Kept = data.Splats.size();
+    return data;
 }
 
 void PlyIO::WritePointCloud(const std::filesystem::path &path, std::span<const std::array<float, 3>> points)

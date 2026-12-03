@@ -6,7 +6,7 @@ function(raylidar_add_shaders target source_dir output_dir)
     file(GLOB_RECURSE sources CONFIGURE_DEPENDS
         RELATIVE "${source_dir}" "${source_dir}/*.slang")
     # Common modules are imported by entry-point shaders, not compiled separately.
-    list(FILTER sources EXCLUDE REGEX "^common/")
+    list(FILTER sources EXCLUDE REGEX "^(common|viewer)/")
 
     set(outputs)
     foreach(source IN LISTS sources)

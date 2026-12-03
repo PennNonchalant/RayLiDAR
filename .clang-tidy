@@ -63,8 +63,8 @@ CheckOptions:
   readability-identifier-naming.FunctionCase: CamelCase
   readability-identifier-naming.MethodCase: CamelCase
   readability-identifier-naming.ClassMethodCase: CamelCase
-  # Standard range customization names must retain their protocol spelling.
-  readability-identifier-naming.FunctionIgnoredRegexp: '^(begin|end|cbegin|cend|rbegin|rend|crbegin|crend)$'
+  # Platform entry points and standard range customization names require exact spelling.
+  readability-identifier-naming.FunctionIgnoredRegexp: '^(wmain|begin|end|cbegin|cend|rbegin|rend|crbegin|crend)$'
   readability-identifier-naming.MethodIgnoredRegexp: '^(begin|end|cbegin|cend|rbegin|rend|crbegin|crend)$'
   readability-identifier-naming.ClassMethodIgnoredRegexp: '^(begin|end|cbegin|cend|rbegin|rend|crbegin|crend)$'
 

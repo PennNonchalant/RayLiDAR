@@ -3,6 +3,7 @@
 #include <vulkan/vulkan_raii.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -30,6 +31,7 @@ struct ContextDescription
     bool EnableValidationLayers = true;
     std::optional<std::uint32_t> PhysicalDeviceIndex;
     std::vector<std::string> AdditionalInstanceExtensions;
+    std::function<vk::raii::SurfaceKHR(const vk::raii::Instance &)> CreateSurface;
 };
 
 class VulkanContext
@@ -52,9 +54,15 @@ class VulkanContext
     }
 
     [[nodiscard]]
-    vk::PhysicalDevice PhysicalDevice() const noexcept
+    const vk::raii::PhysicalDevice &PhysicalDevice() const noexcept
     {
-        return *m_physicalDevice;
+        return m_physicalDevice;
+    }
+
+    [[nodiscard]]
+    vk::SurfaceKHR Surface() const noexcept
+    {
+        return *m_surface;
     }
 
     [[nodiscard]]
@@ -100,13 +108,15 @@ class VulkanContext
 
     void CreateInstance(const ContextDescription &description);
     void SetupDebugMessenger(bool enableValidationLayers);
-    void PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex);
-    void CreateLogicalDevice();
+    void PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex,
+                            const std::vector<const char *> &requiredExtensions);
+    void CreateLogicalDevice(const std::vector<const char *> &requiredExtensions);
     void CreateAllocator();
 
     vk::raii::Context m_context;
     vk::raii::Instance m_instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
+    vk::raii::SurfaceKHR m_surface = nullptr;
 
     vk::raii::PhysicalDevice m_physicalDevice = nullptr;
     vk::PhysicalDeviceProperties m_physicalDeviceProperties{};

@@ -157,24 +157,13 @@ std::array<double, 3> GaussianBoundsCenter(std::span<const rt::Gaussian> gaussia
     return simulation::BoundingBoxCenter(centers);
 }
 
-void ShiftGaussians(std::vector<rt::Gaussian> &gaussians, const std::array<double, 3> &origin)
-{
-    for (auto &gaussian : gaussians)
-    {
-        for (std::size_t axis = 0; axis < gaussian.Center.size(); ++axis)
-        {
-            gaussian.Center[axis] = static_cast<float>(gaussian.Center[axis] - origin[axis]);
-        }
-    }
-}
-
 LocalScene LoadLocalScene(const SimulatorConfig &config)
 {
     LocalScene scene;
 
     if (!config.GaussianPath.empty())
     {
-        scene.Gaussians = simulation::PlyIO::LoadGaussians(config.GaussianPath, {0.0, 0.0, 0.0}, config.PruneGaussians);
+        scene.Gaussians = simulation::PlyIO::LoadGaussians(config.GaussianPath, config.PruneGaussians).Splats;
     }
 
     if (NeedsMesh(config.Mode))
@@ -189,7 +178,7 @@ LocalScene LoadLocalScene(const SimulatorConfig &config)
         scene.Origin = GaussianBoundsCenter(scene.Gaussians);
     }
 
-    ShiftGaussians(scene.Gaussians, scene.Origin);
+    simulation::ShiftGaussians(scene.Gaussians, scene.Origin);
     return scene;
 }
 

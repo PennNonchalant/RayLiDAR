@@ -53,7 +53,7 @@ void GaussianMorton::SorterDeleter::operator()(VrdxSorter_T *sorter) const noexc
 
 GaussianMorton::UniqueSorter GaussianMorton::CreateSorter(const vulkan::VulkanContext &context)
 {
-    const VrdxSorterCreateInfo description{context.PhysicalDevice(), *context.Device(), VK_NULL_HANDLE};
+    const VrdxSorterCreateInfo description{*context.PhysicalDevice(), *context.Device(), VK_NULL_HANDLE};
     VrdxSorter sorter = VK_NULL_HANDLE;
     const auto result = static_cast<vk::Result>(vrdxCreateSorter(&description, &sorter));
     if (result != vk::Result::eSuccess)

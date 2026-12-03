@@ -236,10 +236,15 @@ void RunEvaluation(const Options &options)
     }();
     const auto positions = sim::ToLocalFloat(mesh.Positions, origin);
     sim::GaussianLoadStats gaussianStats;
-    const auto gaussians = useGaussian
-                               ? sim::PlyIO::LoadGaussians(options.GaussianBundle / "gs" / "2dgs" / "point_cloud.ply",
-                                                           origin, options.PruneGaussians, &gaussianStats)
-                               : std::vector<rt::Gaussian>{};
+    std::vector<rt::Gaussian> gaussians;
+    if (useGaussian)
+    {
+        auto gaussianData = sim::PlyIO::LoadGaussians(options.GaussianBundle / "gs" / "2dgs" / "point_cloud.ply",
+                                                      options.PruneGaussians);
+        gaussianStats = gaussianData.Stats;
+        gaussians = std::move(gaussianData.Splats);
+        sim::ShiftGaussians(gaussians, origin);
+    }
     const auto gt = sim::LoadGtRays(bundle / "gt_rays" / "gt_rays.bin", origin);
     const auto loadSeconds = std::chrono::duration<double>(Clock::now() - loadStart).count();
 
