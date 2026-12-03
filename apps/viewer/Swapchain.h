@@ -36,6 +36,12 @@ class Swapchain
     void WaitForPresentations();
 
     [[nodiscard]]
+    vk::Format ColorFormat() const noexcept
+    {
+        return m_colorFormat;
+    }
+
+    [[nodiscard]]
     vk::Extent2D Extent() const noexcept
     {
         return m_extent;
@@ -55,6 +61,7 @@ class Swapchain
 
     const vulkan::VulkanContext &m_context;
     vk::Extent2D m_extent{};
+    vk::Format m_colorFormat = vk::Format::eUndefined;
     vk::raii::SwapchainKHR m_swapchain = nullptr;
     std::vector<ImageResources> m_images;
 };

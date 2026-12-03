@@ -14,7 +14,7 @@
   "features": {
     "viewer": {
       "description": "Build the Vulkan Viewer",
-      "dependencies": ["glfw3"]
+      "dependencies": ["glfw3", "glm"]
     }
   }
 }

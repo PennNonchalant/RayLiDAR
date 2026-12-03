@@ -46,6 +46,7 @@ Swapchain::Swapchain(const vulkan::VulkanContext &context, vk::Extent2D framebuf
     const auto capabilities = physicalDevice.getSurfaceCapabilitiesKHR(surface);
     const auto surfaceFormat = SelectSurfaceFormat(physicalDevice.getSurfaceFormatsKHR(surface));
     m_extent = SelectExtent(capabilities, framebufferExtent);
+    m_colorFormat = surfaceFormat.format;
 
     const auto preferredImageCount = capabilities.minImageCount + 1;
     const auto imageCount = capabilities.maxImageCount == 0 ? preferredImageCount
@@ -53,7 +54,7 @@ Swapchain::Swapchain(const vulkan::VulkanContext &context, vk::Extent2D framebuf
     vk::SwapchainCreateInfoKHR information;
     information.setSurface(surface)
         .setMinImageCount(imageCount)
-        .setImageFormat(surfaceFormat.format)
+        .setImageFormat(m_colorFormat)
         .setImageColorSpace(surfaceFormat.colorSpace)
         .setImageExtent(m_extent)
         .setImageArrayLayers(1)
@@ -73,7 +74,7 @@ Swapchain::Swapchain(const vulkan::VulkanContext &context, vk::Extent2D framebuf
         vk::ImageViewCreateInfo viewInformation;
         viewInformation.setImage(image)
             .setViewType(vk::ImageViewType::e2D)
-            .setFormat(surfaceFormat.format)
+            .setFormat(m_colorFormat)
             .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
         m_images.push_back({image, vk::raii::ImageView(device, viewInformation),
                             vk::raii::Semaphore(device, vk::SemaphoreCreateInfo{}),

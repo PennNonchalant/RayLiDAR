@@ -19,6 +19,7 @@ struct MeshData
 {
     std::vector<std::array<double, 3>> Positions;
     std::vector<std::uint32_t> Indices;
+    std::vector<std::array<std::uint8_t, 3>> VertexColors;
 };
 
 struct GaussianLoadStats

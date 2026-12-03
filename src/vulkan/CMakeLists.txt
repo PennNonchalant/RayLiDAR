@@ -4,6 +4,7 @@ add_library(raylidar_vulkan STATIC
     Buffer.cpp
     Shader.cpp
     ComputePipeline.cpp
+    GraphicsPipeline.cpp
     DescriptorBindings.cpp
     CommandContext.cpp
     Synchronization.cpp

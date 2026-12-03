@@ -1,12 +1,21 @@
+#include "Camera.h"
 #include "Renderer.h"
+#include "simulation/PlyIO.h"
+#include "simulation/SceneCoordinates.h"
 #include "vulkan/VulkanContext.h"
 
 #include <GLFW/glfw3.h>
+#include <glm/geometric.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <stdexcept>
 
 namespace raylidar::viewer
@@ -33,8 +42,34 @@ class GlfwSession
     GlfwSession &operator=(const GlfwSession &) = delete;
 };
 
-void RunViewer()
+Camera MakeSceneCamera(std::span<const std::array<float, 3>> positions)
 {
+    float radiusSquared = 0.0f;
+    for (const auto &position : positions)
+    {
+        const glm::vec3 offset(position[0], position[1], position[2]);
+        radiusSquared = std::max(radiusSquared, glm::dot(offset, offset));
+    }
+    const float radius = std::sqrt(radiusSquared);
+    const float distance = 2.9f * radius;
+    const auto forward = glm::normalize(glm::vec3{1.0f, 0.65f, -0.55f});
+
+    Camera camera;
+    camera.Position = -distance * forward;
+    camera.Yaw = std::atan2(forward.y, forward.x);
+    camera.Pitch = std::asin(forward.z);
+    camera.NearPlane = distance * 0.001f;
+    camera.FarPlane = distance + 1.1f * radius;
+    return camera;
+}
+
+void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::path &shaderDirectory)
+{
+    const auto mesh = simulation::PlyIO::LoadMesh(meshPath);
+    const auto sceneOrigin = simulation::BoundingBoxCenter(mesh.Positions);
+    const auto positions = simulation::ToLocalFloat(mesh.Positions, sceneOrigin);
+    const auto camera = MakeSceneCamera(positions);
+
     const GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
@@ -67,7 +102,8 @@ void RunViewer()
     };
 
     const vulkan::VulkanContext context(description);
-    Renderer renderer(context);
+    Renderer renderer(context, shaderDirectory);
+    renderer.SetMesh(positions, mesh.Indices, mesh.VertexColors);
     while (!glfwWindowShouldClose(window.get()))
     {
         int width = 0;
@@ -79,18 +115,24 @@ void RunViewer()
             continue;
         }
 
-        renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)});
+        renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera);
         glfwPollEvents();
     }
 }
 } // namespace
 } // namespace raylidar::viewer
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc != 3)
+    {
+        std::fprintf(stderr, "Usage: raylidar_viewer <mesh.ply> <shader_directory>\n");
+        return 1;
+    }
+
     try
     {
-        raylidar::viewer::RunViewer();
+        raylidar::viewer::RunViewer(argv[1], argv[2]);
         return 0;
     }
     catch (const std::exception &error)

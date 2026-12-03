@@ -1,6 +1,7 @@
 #include "PlyIO.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -193,20 +194,41 @@ MeshData PlyIO::LoadMesh(const std::filesystem::path &path)
 
     MeshData mesh;
     Cursor cursor(bytes);
+    constexpr std::array<std::string_view, 3> colorNames{"red", "green", "blue"};
 
     for (const auto &element : header.Elements)
     {
         const bool isVertex = element.Name == "vertex";
         const bool isFace = element.Name == "face";
+        std::array<const PlyHeader::Property *, 3> colorProperties{};
+        bool hasColors = false;
 
         if (isVertex)
         {
             mesh.Positions.reserve(element.Count);
+            for (std::size_t channel = 0; channel < colorNames.size(); ++channel)
+            {
+                const auto name = colorNames[channel];
+                const auto property =
+                    std::ranges::find_if(element.Properties, [name](const PlyHeader::Property &entry) {
+                        return entry.Name == name && !entry.IsList && (entry.Type == "uchar" || entry.Type == "uint8");
+                    });
+                if (property != element.Properties.end())
+                {
+                    colorProperties[channel] = &*property;
+                }
+            }
+            hasColors = std::ranges::all_of(colorProperties, [](const auto *property) { return property != nullptr; });
+            if (hasColors)
+            {
+                mesh.VertexColors.reserve(element.Count);
+            }
         }
 
         for (std::size_t item = 0; item < element.Count; ++item)
         {
             std::array<double, 3> position{};
+            std::array<std::uint8_t, 3> color{};
 
             for (const auto &property : element.Properties)
             {
@@ -250,12 +272,25 @@ MeshData PlyIO::LoadMesh(const std::filesystem::path &path)
                     {
                         position[2] = value;
                     }
+                    else if (hasColors)
+                    {
+                        const auto channel = std::ranges::find(colorProperties, &property);
+                        if (channel != colorProperties.end())
+                        {
+                            color[static_cast<std::size_t>(channel - colorProperties.begin())] =
+                                static_cast<std::uint8_t>(value);
+                        }
+                    }
                 }
             }
 
             if (isVertex)
             {
                 mesh.Positions.push_back(position);
+                if (hasColors)
+                {
+                    mesh.VertexColors.push_back(color);
+                }
             }
         }
     }

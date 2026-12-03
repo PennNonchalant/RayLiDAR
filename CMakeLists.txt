@@ -28,11 +28,11 @@ enable_testing()
 add_subdirectory(src)
 add_subdirectory(apps/cli)
 
+include(cmake/SlangShaders.cmake)
+
 if(RAYLIDAR_BUILD_VIEWER)
     add_subdirectory(apps/viewer)
 endif()
-
-include(cmake/SlangShaders.cmake)
 
 add_executable(raylidar_smoke
     apps/smoke/main.cpp
