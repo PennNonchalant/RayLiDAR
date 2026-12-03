@@ -5,6 +5,7 @@
 #include "simulation/HybridScan.h"
 #include "simulation/KittiBundle.h"
 #include "simulation/LidarFrame.h"
+#include "simulation/LidarScanReadback.h"
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
@@ -233,7 +234,8 @@ class MeshBackend final : public ScanBackend
   public:
     MeshBackend(const vulkan::VulkanContext &context, const rt::MeshScene &scene, const simulation::LidarSensor &sensor,
                 const ShaderPaths &shaders)
-        : m_scene(scene), m_sensor(sensor), m_simulator(context, shaders.MeshTrace, sensor.RayCount())
+        : m_scene(scene), m_sensor(sensor), m_recorder(context, shaders.MeshTrace, sensor.RayCount()),
+          m_simulator(context, m_recorder)
     {
         if (!shaders.RayGen.empty())
         {
@@ -266,7 +268,8 @@ class MeshBackend final : public ScanBackend
   private:
     const rt::MeshScene &m_scene;
     const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_simulator;
+    simulation::LidarSimulator m_recorder;
+    simulation::LidarScanReadback m_simulator;
     bool m_gpuRayGeneration = false;
 };
 
@@ -276,8 +279,8 @@ class GaussianBackend final : public ScanBackend
     GaussianBackend(const vulkan::VulkanContext &context, const rt::GaussianScene &scene,
                     const simulation::LidarSensor &sensor, const ShaderPaths &shaders, float alphaThreshold)
         : m_scene(scene), m_sensor(sensor),
-          m_simulator(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
-          m_alphaThreshold(alphaThreshold)
+          m_recorder(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
+          m_simulator(context, m_recorder), m_alphaThreshold(alphaThreshold)
     {
     }
 
@@ -295,7 +298,8 @@ class GaussianBackend final : public ScanBackend
   private:
     const rt::GaussianScene &m_scene;
     const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_simulator;
+    simulation::LidarSimulator m_recorder;
+    simulation::LidarScanReadback m_simulator;
     float m_alphaThreshold;
 };
 
@@ -308,8 +312,9 @@ class HybridBackend final : public ScanBackend
                   const rt::GaussianScene &gaussianScene, const simulation::LidarSensor &sensor,
                   const ShaderPaths &shaders, float alphaThreshold)
         : m_meshScene(meshScene), m_gaussianScene(gaussianScene), m_sensor(sensor),
-          m_meshSimulator(context, shaders.MeshTrace, sensor.RayCount()),
-          m_gaussianSimulator(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
+          m_meshRecorder(context, shaders.MeshTrace, sensor.RayCount()),
+          m_gaussianRecorder(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
+          m_meshSimulator(context, m_meshRecorder), m_gaussianSimulator(context, m_gaussianRecorder),
           m_scanner(m_meshSimulator, m_gaussianSimulator, kGaussianRaysPerChunk), m_alphaThreshold(alphaThreshold)
     {
     }
@@ -329,8 +334,10 @@ class HybridBackend final : public ScanBackend
     const rt::MeshScene &m_meshScene;
     const rt::GaussianScene &m_gaussianScene;
     const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_meshSimulator;
-    simulation::LidarSimulator m_gaussianSimulator;
+    simulation::LidarSimulator m_meshRecorder;
+    simulation::LidarSimulator m_gaussianRecorder;
+    simulation::LidarScanReadback m_meshSimulator;
+    simulation::LidarScanReadback m_gaussianSimulator;
     simulation::HybridScanner m_scanner; // refers to both simulators above, so it is declared after them
     float m_alphaThreshold;
 };

@@ -1,6 +1,7 @@
 #include "rt/ASBuilder.h"
 #include "rt/MeshScene.h"
 #include "simulation/GpuRayGenerator.h"
+#include "simulation/LidarScanReadback.h"
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
@@ -215,7 +216,8 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto rays = sensor.GenerateRays(sim::kIdentityTransform);
 
-    sim::LidarSimulator simulator(context, shaderPath, sensor.RayCount());
+    sim::LidarSimulator recorder(context, shaderPath, sensor.RayCount());
+    sim::LidarScanReadback simulator(context, recorder);
     const auto result = simulator.Scan(scene, rays);
 
     const auto checkWall = [&rays, &sensor](const sim::ScanResult &scan, std::string_view name) {

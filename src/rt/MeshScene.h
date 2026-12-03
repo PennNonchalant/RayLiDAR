@@ -34,6 +34,7 @@ struct MeshSceneDescription
 {
     std::span<const MeshDescription> Meshes{};
     std::span<const MeshInstanceDescription> Instances{};
+    bool EnableDrawing = false;
 };
 
 class MeshScene
@@ -92,5 +93,6 @@ class MeshScene
     std::optional<AccelerationStructure> m_tlas;
 
     bool m_buildStarted = false;
+    bool m_enableDrawing = false;
 };
 } // namespace raylidar::rt

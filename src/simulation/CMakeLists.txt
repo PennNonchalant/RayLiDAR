@@ -3,6 +3,7 @@ add_library(raylidar_simulation STATIC
     HybridScan.cpp
     KittiBundle.cpp
     LidarFrame.cpp
+    LidarScanReadback.cpp
     LidarSensor.cpp
     LidarSimulator.cpp
     PlyIO.cpp

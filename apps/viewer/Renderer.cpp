@@ -2,6 +2,7 @@
 
 #include "Camera.h"
 #include "Scene.h"
+#include "vulkan/Synchronization.h"
 #include "vulkan/VulkanContext.h"
 
 #include <array>
@@ -85,11 +86,14 @@ Renderer::DepthAttachment::~DepthAttachment() noexcept
 }
 
 Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory)
-    : m_context(context), m_vertexShader(context, shaderDirectory / "MeshVertex.spv"),
-      m_fragmentShader(context, shaderDirectory / "MeshFragment.spv"),
+    : m_context(context), m_vertexShader(context, shaderDirectory / "viewer" / "MeshVertex.spv"),
+      m_fragmentShader(context, shaderDirectory / "viewer" / "MeshFragment.spv"),
       m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors),
+      m_scanSensor(simulation::LidarSensorDescription{}),
+      m_simulator(context, shaderDirectory / "LidarTrace.spv", m_scanSensor.RayCount()),
       m_depthFormat(SelectDepthFormat(context))
 {
+    m_simulator.EnableGpuRayGeneration(shaderDirectory / "LidarRayGen.spv", m_scanSensor);
     const auto &device = context.Device();
     m_commandPool = vk::raii::CommandPool(device, vk::CommandPoolCreateInfo({}, context.ComputeQueueFamilyIndex()));
     auto commandBuffers = device.allocateCommandBuffers({*m_commandPool, vk::CommandBufferLevel::ePrimary, 1});
@@ -117,7 +121,12 @@ Renderer::~Renderer() noexcept
     }
 }
 
-void Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene)
+void Renderer::RequestScan(const simulation::Transform &localFromSensor)
+{
+    m_scanRequest = localFromSensor;
+}
+
+bool Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene)
 {
     WaitForFrame();
     if (!m_swapchain || m_recreateSwapchain || framebufferExtent != m_framebufferExtent)
@@ -129,15 +138,21 @@ void Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, c
     if (image.Result == vk::Result::eErrorOutOfDateKHR)
     {
         m_recreateSwapchain = true;
-        return;
+        return false;
     }
 
     m_commandPool.reset();
-    RecordFrame(image, camera, scene);
+    const auto scan = RecordFrame(image, camera, scene);
     Submit(image);
+    if (scan)
+    {
+        m_latestScan = scan;
+        m_scanRequest.reset();
+    }
     const auto presentResult = m_swapchain->Present(image.ImageIndex);
     m_recreateSwapchain = image.Result == vk::Result::eSuboptimalKHR || presentResult == vk::Result::eSuboptimalKHR ||
                           presentResult == vk::Result::eErrorOutOfDateKHR;
+    return scan.has_value();
 }
 
 void Renderer::RecreateSwapchain(vk::Extent2D framebufferExtent)
@@ -183,9 +198,22 @@ void Renderer::WaitForFrame()
     }
 }
 
-void Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene)
+std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene)
 {
     m_commandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+
+    std::optional<ScanFrame> scan;
+    if (m_scanRequest)
+    {
+        const auto result =
+            m_simulator.RecordScan(m_commandBuffer, *scene.ScanGeometry().Mesh(), m_scanSensor, *m_scanRequest);
+        const auto &sensor = m_scanSensor.Description();
+        scan.emplace(ScanFrame{result, sensor.BeamCount, sensor.AzimuthCount, *m_scanRequest});
+        vulkan::RecordMemoryBarrier(
+            m_commandBuffer, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
+            vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
+            vk::AccessFlagBits2::eShaderStorageRead);
+    }
 
     vk::ImageMemoryBarrier2 colorBarrier;
     colorBarrier.setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
@@ -260,6 +288,7 @@ void Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, con
     dependency.setImageMemoryBarriers(colorBarrier);
     m_commandBuffer.pipelineBarrier2(dependency);
     m_commandBuffer.end();
+    return scan;
 }
 
 void Renderer::Submit(const AcquireResult &image)

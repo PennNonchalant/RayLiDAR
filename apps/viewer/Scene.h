@@ -2,6 +2,7 @@
 #include "Camera.h"
 #include "Lidar.h"
 #include "Mesh.h"
+#include "simulation/ScanScene.h"
 
 #include <array>
 #include <filesystem>
@@ -21,6 +22,12 @@ class Scene
     }
 
     [[nodiscard]]
+    const simulation::ScanScene &ScanGeometry() const noexcept
+    {
+        return m_scanGeometry;
+    }
+
+    [[nodiscard]]
     Camera InitialCamera() const noexcept
     {
         return m_initialCamera;
@@ -36,9 +43,11 @@ class Scene
     simulation::Transform LocalFromSensor() const;
 
   private:
-    Scene(const std::array<double, 3> &origin, Mesh mesh, const Camera &initialCamera, const Lidar &lidar);
+    Scene(const std::array<double, 3> &origin, simulation::ScanScene scanGeometry, Mesh mesh,
+          const Camera &initialCamera, const Lidar &lidar);
 
     std::array<double, 3> m_origin{};
+    simulation::ScanScene m_scanGeometry;
     Mesh m_mesh;
     Camera m_initialCamera;
     Lidar m_lidar;

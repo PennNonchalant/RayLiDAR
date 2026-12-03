@@ -2,6 +2,7 @@
 
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
+#include "simulation/LidarScanReadback.h"
 #include "simulation/PlyIO.h"
 #include "simulation/ScanScene.h"
 #include "simulation/SceneCoordinates.h"
@@ -318,11 +319,14 @@ void RunEvaluation(const Options &options)
     const auto capacity = static_cast<std::uint32_t>(std::max<std::size_t>(gt.Rays.size(), sensor.RayCount()));
     const auto &firstShader = useMesh ? options.MeshShader : options.GaussianShader;
     const auto rayGenShader = firstShader.parent_path() / "LidarRayGen.spv";
-    std::optional<sim::LidarSimulator> meshSimulator;
-    std::optional<sim::LidarSimulator> gaussianSimulator;
+    std::optional<sim::LidarSimulator> meshRecorder;
+    std::optional<sim::LidarSimulator> gaussianRecorder;
+    std::optional<sim::LidarScanReadback> meshSimulator;
+    std::optional<sim::LidarScanReadback> gaussianSimulator;
     if (meshScene)
     {
-        meshSimulator.emplace(context, options.MeshShader, capacity);
+        meshRecorder.emplace(context, options.MeshShader, capacity);
+        meshSimulator.emplace(context, *meshRecorder);
         if (options.GpuRayGen)
         {
             meshSimulator->EnableGpuRayGeneration(rayGenShader, sensor);
@@ -330,8 +334,9 @@ void RunEvaluation(const Options &options)
     }
     if (gaussianScene)
     {
-        gaussianSimulator.emplace(context, options.GaussianShader, capacity, rt::RayQueryMode::Gaussian,
-                                  options.GaussianOptions);
+        gaussianRecorder.emplace(context, options.GaussianShader, capacity, rt::RayQueryMode::Gaussian,
+                                 options.GaussianOptions);
+        gaussianSimulator.emplace(context, *gaussianRecorder);
         if (options.GpuRayGen)
         {
             gaussianSimulator->EnableGpuRayGeneration(rayGenShader, sensor);

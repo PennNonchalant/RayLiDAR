@@ -60,12 +60,12 @@ std::filesystem::path ViewerShaderDirectory()
         if (length < buffer.size())
         {
             buffer.resize(length);
-            return std::filesystem::path(buffer).parent_path() / "shaders" / "viewer";
+            return std::filesystem::path(buffer).parent_path() / "shaders";
         }
         buffer.resize(2 * buffer.size());
     }
 #else
-    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders" / "viewer";
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders";
 #endif
 }
 
@@ -122,6 +122,8 @@ void RunViewer(const std::filesystem::path &sceneFile)
     CameraController cameraController;
     Renderer renderer(context, ViewerShaderDirectory());
     double previousTime = glfwGetTime();
+    bool scanKeyDown = false;
+    std::puts("Press R to scan the mesh.");
     while (!glfwWindowShouldClose(window.get()))
     {
         const double now = glfwGetTime();
@@ -140,7 +142,19 @@ void RunViewer(const std::filesystem::path &sceneFile)
         }
 
         UpdateLidar(*window, deltaSeconds, scene.Sensor());
-        renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene);
+        const bool scanKeyPressed = glfwGetKey(window.get(), GLFW_KEY_R) == GLFW_PRESS;
+        if (scanKeyPressed && !scanKeyDown)
+        {
+            renderer.RequestScan(scene.LocalFromSensor());
+        }
+        scanKeyDown = scanKeyPressed;
+        if (renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene))
+        {
+            const auto &scan = *renderer.LatestScan();
+            std::printf("Mesh scan submitted (%u x %u, %u rays).\n", scan.BeamCount, scan.AzimuthCount,
+                        scan.Scan.RayCount);
+            std::fflush(stdout);
+        }
         glfwPollEvents();
     }
 }

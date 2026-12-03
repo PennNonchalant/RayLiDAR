@@ -92,7 +92,12 @@ Scene Scene::Load(const vulkan::VulkanContext &context, const std::filesystem::p
         const auto positions = simulation::ToLocalFloat(mesh.Positions, origin);
         const auto camera = MakeInitialCamera(description, origin, MeshRadius(positions));
         const auto lidar = MakeInitialLidar(description, origin);
-        return Scene(origin, Mesh(context, positions, mesh.Indices, mesh.VertexColors), camera, lidar);
+        const rt::MeshDescription meshDescription{positions, mesh.Indices};
+        const rt::MeshInstanceDescription instance{};
+        simulation::ScanScene scanGeometry(
+            context, {.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1), true}});
+        Mesh geometry(context, scanGeometry.Mesh()->Geometry(0), mesh.VertexColors);
+        return Scene(origin, std::move(scanGeometry), std::move(geometry), camera, lidar);
     }
     catch (const nlohmann::json::exception &error)
     {
@@ -100,8 +105,10 @@ Scene Scene::Load(const vulkan::VulkanContext &context, const std::filesystem::p
     }
 }
 
-Scene::Scene(const std::array<double, 3> &origin, Mesh mesh, const Camera &initialCamera, const Lidar &lidar)
-    : m_origin(origin), m_mesh(std::move(mesh)), m_initialCamera(initialCamera), m_lidar(lidar)
+Scene::Scene(const std::array<double, 3> &origin, simulation::ScanScene scanGeometry, Mesh mesh,
+             const Camera &initialCamera, const Lidar &lidar)
+    : m_origin(origin), m_scanGeometry(std::move(scanGeometry)), m_mesh(std::move(mesh)),
+      m_initialCamera(initialCamera), m_lidar(lidar)
 {
 }
 

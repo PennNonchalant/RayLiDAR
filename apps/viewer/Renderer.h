@@ -1,11 +1,13 @@
 #pragma once
 #include "Mesh.h"
 #include "Swapchain.h"
+#include "simulation/LidarSimulator.h"
 #include "vulkan/GraphicsPipeline.h"
 #include "vulkan/Shader.h"
 
 #include <vulkan/vulkan_raii.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 
@@ -13,6 +15,14 @@ namespace raylidar::viewer
 {
 struct Camera;
 class Scene;
+
+struct ScanFrame
+{
+    simulation::GpuScanView Scan{};
+    std::uint32_t BeamCount = 0;
+    std::uint32_t AzimuthCount = 0;
+    simulation::Transform LocalFromSensor{};
+};
 
 class Renderer
 {
@@ -22,7 +32,16 @@ class Renderer
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
-    void DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene);
+    void RequestScan(const simulation::Transform &localFromSensor);
+
+    [[nodiscard]]
+    const std::optional<ScanFrame> &LatestScan() const noexcept
+    {
+        return m_latestScan;
+    }
+
+    [[nodiscard]]
+    bool DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene);
 
   private:
     struct DepthAttachment
@@ -40,13 +59,18 @@ class Renderer
 
     void WaitForFrame();
     void RecreateSwapchain(vk::Extent2D framebufferExtent);
-    void RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene);
+    [[nodiscard]]
+    std::optional<ScanFrame> RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene);
     void Submit(const AcquireResult &image);
 
     const vulkan::VulkanContext &m_context;
     vulkan::Shader m_vertexShader;
     vulkan::Shader m_fragmentShader;
     Mesh m_lidarMarker;
+    simulation::LidarSensor m_scanSensor;
+    simulation::LidarSimulator m_simulator;
+    std::optional<simulation::Transform> m_scanRequest;
+    std::optional<ScanFrame> m_latestScan;
     vk::Format m_depthFormat = vk::Format::eUndefined;
     vk::raii::CommandPool m_commandPool = nullptr;
     vk::raii::CommandBuffer m_commandBuffer = nullptr;

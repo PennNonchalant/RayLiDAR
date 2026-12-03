@@ -30,6 +30,10 @@ add_subdirectory(apps/cli)
 
 include(cmake/SlangShaders.cmake)
 
+set(SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/shaders")
+set(SHADER_BINARY_DIR "${PROJECT_BINARY_DIR}/shaders")
+raylidar_add_shaders(raylidar_shaders "${SHADER_SOURCE_DIR}" "${SHADER_BINARY_DIR}")
+
 if(RAYLIDAR_BUILD_VIEWER)
     add_subdirectory(apps/viewer)
 endif()
@@ -82,9 +86,6 @@ foreach(target IN LISTS warning_targets)
     endif()
 endforeach()
 
-set(SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/shaders")
-set(SHADER_BINARY_DIR "${PROJECT_BINARY_DIR}/shaders")
-raylidar_add_shaders(raylidar_shaders "${SHADER_SOURCE_DIR}" "${SHADER_BINARY_DIR}")
 add_dependencies(raylidar_smoke raylidar_shaders)
 add_dependencies(raylidar_lidar_test raylidar_shaders)
 add_dependencies(raylidar_kitti_eval raylidar_shaders)

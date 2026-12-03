@@ -1,6 +1,6 @@
 #pragma once
 
-#include "LidarSimulator.h"
+#include "LidarScanReadback.h"
 #include "rt/TraceTypes.h"
 
 #include <cstddef>
@@ -29,11 +29,11 @@ struct HybridScanResult
 };
 
 [[nodiscard]]
-ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
                          float alphaThreshold, std::size_t raysPerChunk = 0);
 
 [[nodiscard]]
-ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
                          float alphaThreshold, std::size_t raysPerChunk = 0);
 
 // Ground-truth-free hybrid routing.
@@ -43,7 +43,8 @@ ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &sce
 class HybridScanner
 {
   public:
-    HybridScanner(LidarSimulator &meshSimulator, LidarSimulator &gaussianSimulator, std::size_t gaussianChunkSize = 0);
+    HybridScanner(LidarScanReadback &meshSimulator, LidarScanReadback &gaussianSimulator,
+                  std::size_t gaussianChunkSize = 0);
 
     // untrustedTriangles: one entry per mesh triangle, non-zero = route to Gaussians. Empty = trust every triangle.
     // Measured on KITTI-360 4615-4674: routing untrusted triangles (TriangleTrust.h) made accuracy worse, because the
@@ -59,8 +60,8 @@ class HybridScanner
                           std::span<const std::uint8_t> untrustedTriangles = {});
 
   private:
-    LidarSimulator &m_meshSimulator;
-    LidarSimulator &m_gaussianSimulator;
+    LidarScanReadback &m_meshSimulator;
+    LidarScanReadback &m_gaussianSimulator;
     std::size_t m_gaussianChunkSize;
 };
 } // namespace raylidar::simulation

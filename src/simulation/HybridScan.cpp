@@ -54,7 +54,7 @@ ScanResult ScanInChunks(std::size_t rayCount, std::size_t raysPerChunk, const Sc
 }
 
 template <typename ScanMesh, typename SelectRays>
-HybridScanResult ScanHybrid(LidarSimulator &gaussianSimulator, const rt::GaussianScene &gaussianScene,
+HybridScanResult ScanHybrid(LidarScanReadback &gaussianSimulator, const rt::GaussianScene &gaussianScene,
                             std::size_t rayCount, float alphaThreshold, std::size_t gaussianChunkSize,
                             std::span<const std::uint8_t> untrustedTriangles, const ScanMesh &scanMesh,
                             const SelectRays &selectRays)
@@ -141,7 +141,7 @@ HybridScanResult ScanHybrid(LidarSimulator &gaussianSimulator, const rt::Gaussia
 }
 } // namespace
 
-ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
                          float alphaThreshold, std::size_t raysPerChunk)
 {
     return ScanInChunks(rays.size(), raysPerChunk, [&](std::size_t first, std::size_t count) {
@@ -149,7 +149,7 @@ ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &sce
     });
 }
 
-ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
                          float alphaThreshold, std::size_t raysPerChunk)
 {
     return ScanInChunks(rays.Count(), raysPerChunk, [&](std::size_t first, std::size_t count) {
@@ -157,7 +157,7 @@ ScanResult ScanGaussians(LidarSimulator &simulator, const rt::GaussianScene &sce
     });
 }
 
-HybridScanner::HybridScanner(LidarSimulator &meshSimulator, LidarSimulator &gaussianSimulator,
+HybridScanner::HybridScanner(LidarScanReadback &meshSimulator, LidarScanReadback &gaussianSimulator,
                              std::size_t gaussianChunkSize)
     : m_meshSimulator(meshSimulator), m_gaussianSimulator(gaussianSimulator), m_gaussianChunkSize(gaussianChunkSize)
 {
