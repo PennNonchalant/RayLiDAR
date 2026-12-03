@@ -6,6 +6,7 @@ add_library(raylidar_simulation STATIC
     LidarSensor.cpp
     LidarSimulator.cpp
     PlyIO.cpp
+    ScanScene.cpp
     SceneCoordinates.cpp
     TriangleTrust.cpp
 )

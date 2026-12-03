@@ -1,12 +1,11 @@
 #include "Report.h"
 
-#include "rt/ASBuilder.h"
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
 #include "simulation/PlyIO.h"
+#include "simulation/ScanScene.h"
 #include "simulation/SceneCoordinates.h"
 #include "simulation/TriangleTrust.h"
-#include "vulkan/CommandContext.h"
 #include "vulkan/VulkanContext.h"
 
 #include <algorithm>
@@ -291,39 +290,29 @@ void RunEvaluation(const Options &options)
     {
         throw std::invalid_argument("GPU Morton requires GPU proxy generation and Vulkan GPU Morton support");
     }
-    std::optional<rt::MeshScene> meshScene;
-    std::optional<rt::GaussianScene> gaussianScene;
-    const auto buildStart = Clock::now();
-    Clock::time_point buildReady;
+    const rt::MeshDescription meshDescription{positions, mesh.Indices};
+    const rt::MeshInstanceDescription instance{};
+    sim::ScanSceneDescription sceneDescription;
+    if (useMesh)
     {
-        rt::ASBuilder builder(context);
-        vulkan::CommandContext commands(context);
-        const auto &commandBuffer = commands.Begin();
-        if (useMesh)
-        {
-            const rt::MeshDescription meshDescription{positions, mesh.Indices};
-            const rt::MeshInstanceDescription instance{};
-            meshScene.emplace(context,
-                              rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1)});
-            meshScene->RecordBuild(commandBuffer, builder);
-        }
-        if (useGaussian)
-        {
-            const auto proxyShader =
-                options.GpuGaussianProxy ? options.GaussianShader.parent_path() / rt::kGaussianProxyShader : fs::path{};
-            gaussianScene.emplace(context, rt::GaussianSceneDescription{
-                                               .Gaussians = gaussians,
-                                               .SigmaCutoff = options.SigmaCutoff,
-                                               .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
-                                               .ProxyShader = proxyShader,
-                                               .GpuMorton = gpuMorton,
-                                           });
-            gaussianScene->RecordBuild(commandBuffer, builder);
-        }
-        commands.End();
-        commands.SubmitAndWait();
-        buildReady = Clock::now();
+        sceneDescription.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1)};
     }
+    if (useGaussian)
+    {
+        const auto proxyShader =
+            options.GpuGaussianProxy ? options.GaussianShader.parent_path() / rt::kGaussianProxyShader : fs::path{};
+        sceneDescription.Gaussians = rt::GaussianSceneDescription{
+            .Gaussians = gaussians,
+            .SigmaCutoff = options.SigmaCutoff,
+            .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
+            .ProxyShader = proxyShader,
+            .GpuMorton = gpuMorton,
+        };
+    }
+    const auto buildStart = Clock::now();
+    const sim::ScanScene scene(context, sceneDescription);
+    const auto *meshScene = scene.Mesh();
+    const auto *gaussianScene = scene.Gaussians();
 
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto capacity = static_cast<std::uint32_t>(std::max<std::size_t>(gt.Rays.size(), sensor.RayCount()));
@@ -333,7 +322,6 @@ void RunEvaluation(const Options &options)
     std::optional<sim::LidarSimulator> gaussianSimulator;
     if (meshScene)
     {
-        meshScene->ReleaseUploadResources();
         meshSimulator.emplace(context, options.MeshShader, capacity);
         if (options.GpuRayGen)
         {
@@ -342,7 +330,6 @@ void RunEvaluation(const Options &options)
     }
     if (gaussianScene)
     {
-        gaussianScene->ReleaseUploadResources();
         gaussianSimulator.emplace(context, options.GaussianShader, capacity, rt::RayQueryMode::Gaussian,
                                   options.GaussianOptions);
         if (options.GpuRayGen)
@@ -351,9 +338,8 @@ void RunEvaluation(const Options &options)
         }
         PrintGaussianConfiguration(*gaussianScene, options, gpuMorton);
     }
-    const auto asBuildMs = std::chrono::duration<double, std::milli>(buildReady - buildStart).count();
     const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();
-    std::cout << "Scene AS build: " << asBuildMs << " ms\n"
+    std::cout << "Scene AS build: " << scene.AsBuildMilliseconds() << " ms\n"
               << "Scene and pipeline setup: " << buildMs << " ms\n";
 
     if (!options.OutputDirectory.empty())

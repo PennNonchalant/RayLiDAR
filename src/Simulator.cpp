@@ -1,6 +1,5 @@
 #include <raylidar/Simulator.h>
 
-#include "rt/ASBuilder.h"
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
 #include "simulation/HybridScan.h"
@@ -9,9 +8,9 @@
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
+#include "simulation/ScanScene.h"
 #include "simulation/SceneCoordinates.h"
 #include "simulation/TriangleTrust.h"
-#include "vulkan/CommandContext.h"
 #include "vulkan/VulkanContext.h"
 
 #include <chrono>
@@ -182,34 +181,6 @@ LocalScene LoadLocalScene(const SimulatorConfig &config)
     return scene;
 }
 
-// Builds every acceleration structure in one submission, then frees the upload buffers.
-void BuildAccelerationStructures(const vulkan::VulkanContext &context, std::optional<rt::MeshScene> &mesh,
-                                 std::optional<rt::GaussianScene> &gaussians)
-{
-    rt::ASBuilder builder(context);
-    vulkan::CommandContext commands(context);
-    const auto &commandBuffer = commands.Begin();
-    if (mesh)
-    {
-        mesh->RecordBuild(commandBuffer, builder);
-    }
-    if (gaussians)
-    {
-        gaussians->RecordBuild(commandBuffer, builder);
-    }
-    commands.End();
-    commands.SubmitAndWait();
-
-    if (mesh)
-    {
-        mesh->ReleaseUploadResources();
-    }
-    if (gaussians)
-    {
-        gaussians->ReleaseUploadResources();
-    }
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Scan backends: one per SceneMode. Adding a mode means adding a backend; Simulator itself does not change.
 
@@ -369,20 +340,18 @@ class HybridBackend final : public ScanBackend
 };
 
 std::unique_ptr<ScanBackend> CreateBackend(SceneMode mode, const vulkan::VulkanContext &context,
-                                           const std::optional<rt::MeshScene> &meshScene,
-                                           const std::optional<rt::GaussianScene> &gaussianScene,
-                                           const simulation::LidarSensor &sensor, const ShaderPaths &shaders,
-                                           const GaussianTraceConfig &gaussian)
+                                           const simulation::ScanScene &scene, const simulation::LidarSensor &sensor,
+                                           const ShaderPaths &shaders, const GaussianTraceConfig &gaussian)
 {
     if (mode == SceneMode::Mesh)
     {
-        return std::make_unique<MeshBackend>(context, *meshScene, sensor, shaders);
+        return std::make_unique<MeshBackend>(context, *scene.Mesh(), sensor, shaders);
     }
     if (mode == SceneMode::Gaussian)
     {
-        return std::make_unique<GaussianBackend>(context, *gaussianScene, sensor, shaders, gaussian.AlphaThreshold);
+        return std::make_unique<GaussianBackend>(context, *scene.Gaussians(), sensor, shaders, gaussian.AlphaThreshold);
     }
-    return std::make_unique<HybridBackend>(context, *meshScene, *gaussianScene, sensor, shaders,
+    return std::make_unique<HybridBackend>(context, *scene.Mesh(), *scene.Gaussians(), sensor, shaders,
                                            gaussian.AlphaThreshold);
 }
 
@@ -434,29 +403,26 @@ struct Simulator::Impl
                 simulation::FindUntrustedTriangles(scene.MeshPositions, scene.MeshIndices, scene.Gaussians).Untrusted;
         }
 
+        const rt::MeshDescription mesh{scene.MeshPositions, scene.MeshIndices};
+        const rt::MeshInstanceDescription instance{};
+        simulation::ScanSceneDescription description;
         if (hasMesh)
         {
-            const rt::MeshDescription mesh{scene.MeshPositions, scene.MeshIndices};
-            const rt::MeshInstanceDescription instance{};
-            rt::MeshSceneDescription description;
-            description.Meshes = std::span(&mesh, 1);
-            description.Instances = std::span(&instance, 1);
-            MeshWorld.emplace(Context, description);
+            description.Mesh = rt::MeshSceneDescription{std::span(&mesh, 1), std::span(&instance, 1)};
         }
 
         if (NeedsGaussians(Mode))
         {
             const auto proxyShader = shaders.GaussianTrace.parent_path() / rt::kGaussianProxyShader;
-            const rt::GaussianSceneDescription description{
+            description.Gaussians = rt::GaussianSceneDescription{
                 .Gaussians = scene.Gaussians,
                 .SigmaCutoff = config.Gaussian.SigmaCutoff,
                 .ProxyShader = std::filesystem::is_regular_file(proxyShader) ? proxyShader : std::filesystem::path{},
             };
-            GaussianWorld.emplace(Context, description);
         }
 
-        BuildAccelerationStructures(Context, MeshWorld, GaussianWorld);
-        Backend = CreateBackend(Mode, Context, MeshWorld, GaussianWorld, Sensor, shaders, config.Gaussian);
+        Scene.emplace(Context, description);
+        Backend = CreateBackend(Mode, Context, *Scene, Sensor, shaders, config.Gaussian);
     }
 
     SceneMode Mode;
@@ -466,8 +432,7 @@ struct Simulator::Impl
 
     // Destroyed bottom-up: the backend before the scenes it traces, the scenes before the Vulkan context.
     vulkan::VulkanContext Context;
-    std::optional<rt::MeshScene> MeshWorld;
-    std::optional<rt::GaussianScene> GaussianWorld;
+    std::optional<simulation::ScanScene> Scene;
     std::unique_ptr<ScanBackend> Backend;
 };
 
