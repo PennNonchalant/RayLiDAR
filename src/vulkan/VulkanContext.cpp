@@ -66,11 +66,6 @@ VulkanContext::VulkanContext(const ContextDescription &description)
     Initialize(description);
 }
 
-void VulkanContext::WaitIdle() const
-{
-    m_device.waitIdle();
-}
-
 void VulkanContext::Initialize(const ContextDescription &description)
 {
     CreateInstance(description);

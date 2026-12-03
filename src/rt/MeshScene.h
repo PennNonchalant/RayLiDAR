@@ -60,19 +60,7 @@ class MeshScene
     }
 
     [[nodiscard]]
-    std::size_t MeshCount() const noexcept
-    {
-        return m_meshes.size();
-    }
-
-    [[nodiscard]]
     TriangleGeometryView Geometry(std::size_t meshIndex) const;
-
-    [[nodiscard]]
-    std::span<const MeshInstanceDescription> Instances() const noexcept
-    {
-        return m_instances;
-    }
 
   private:
     struct MeshResources

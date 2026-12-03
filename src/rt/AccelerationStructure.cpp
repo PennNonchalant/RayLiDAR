@@ -36,7 +36,6 @@ AccelerationStructure &AccelerationStructure::operator=(AccelerationStructure &&
         m_buffer = std::move(other.m_buffer);
         m_accelerationStructure = std::move(other.m_accelerationStructure);
 
-        m_type = other.m_type;
         m_deviceAddress = std::exchange(other.m_deviceAddress, vk::DeviceAddress{0});
     }
 
@@ -45,10 +44,10 @@ AccelerationStructure &AccelerationStructure::operator=(AccelerationStructure &&
 
 AccelerationStructure::AccelerationStructure(const vulkan::VulkanContext &context,
                                              const AccelerationStructureDescription &description)
-    : m_buffer(context, MakeBufferDescription(description)), m_type(description.Type)
+    : m_buffer(context, MakeBufferDescription(description))
 {
     vk::AccelerationStructureCreateInfoKHR createInfo;
-    createInfo.setBuffer(m_buffer.Handle()).setOffset(0).setSize(description.Size).setType(m_type);
+    createInfo.setBuffer(m_buffer.Handle()).setOffset(0).setSize(description.Size).setType(description.Type);
 
     m_accelerationStructure = vk::raii::AccelerationStructureKHR(context.Device(), createInfo);
 

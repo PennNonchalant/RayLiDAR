@@ -18,7 +18,7 @@ RayLiDAR explores GPU-accelerated LiDAR simulation using adaptive hybrid mesh an
 
 ```text
 CMake Presets + vcpkg manifest
-  ├── C++20 sources -> raylidar.dll + CLI/viewer executables
+  ├── C++20 sources -> raylidar.dll + KITTI eval/Viewer executables
   └── Slang sources -> slangc -> SPIR-V shader assets
 ```
 
@@ -27,12 +27,12 @@ CMake coordinates dependency resolution, shader compilation, and application bui
 ## Architecture
 
 - **raylidar:** Shared simulation library containing GPU resources, scene and sensor data, scanning algorithms, and timing. Mesh ray queries form the initial baseline; Gaussian and hybrid paths follow.
-- **CLI:** Headless scanning, batch experiments, point-cloud export, and benchmarking.
+- **KITTI eval:** Headless scanning, batch experiments, point-cloud export, and benchmarking.
 - **Viewer:** Interactive scene and scan inspection, sensor controls, and performance feedback. It shares simulation code and GPU results with the library.
 
 ```text
 apps/
-    cli/                # Headless scans, export, and benchmarks
+    kitti_eval/         # Headless scans, export, and benchmarks
     viewer/             # Lightweight visualization and debugging
 include/raylidar/       # Public library API
 src/
@@ -40,6 +40,7 @@ src/
     rt/                 # Acceleration structures, mesh scenes, and ray query tracing
     simulation/         # Scene, sensors, scan generation, and return modeling
 shaders/                # Slang shaders and shared modules
+tests/                  # Gaussian loading and public scan regressions
 cmake/                  # Build helpers
 ```
 
@@ -63,11 +64,11 @@ From an **x64 VS Developer PowerShell** at the repository root:
 $env:VCPKG_ROOT = "C:/path/to/vcpkg"
 cmake --preset windows-debug
 cmake --build --preset windows-debug
-.\build\windows-debug\raylidar_cli.exe --version
+.\build\windows-debug\raylidar_kitti_eval.exe --help
 ctest --preset windows-debug
 ```
 
-The `raylidar` shared library and `raylidar_cli` targets produce `raylidar.dll` and `raylidar_cli.exe` together in `build/windows-debug/`. The CLI currently supports `--help` and `--version`; CTest runs the configured tests. Use `windows-release` for an optimized build. In Visual Studio, open the repository folder, select a preset and executable target, then build and run.
+The build outputs `raylidar.dll` and `raylidar_kitti_eval.exe` in `build/windows-debug/`. CTest runs a CPU Gaussian loader regression and a public scan regression on a Vulkan ray-query GPU. Use `windows-release` for an optimized build. In Visual Studio, open the repository folder, select a preset and executable target, then build and run.
 
 ### Viewer scans
 
@@ -89,13 +90,7 @@ Use `--ray-gen cpu` to generate sweep rays on the CPU. KITTI ground-truth rays a
 
 `--gaussian-chunk-size 15` covers up to 2¹⁵ original ray indices per Gaussian dispatch. Use `0` for the device limit. Hybrid traces Mesh first, then checks the same index windows for misses on the GPU within the same submission. Older CPU-routed results used separate submissions for chunks of compacted misses.
 
-The report separates CPU generation, upload, submit/wait, and readback from GPU ray generation, the two trace passes, and hit copy. GPU trace time is the sum of the active Mesh and Gaussian passes, including the Hybrid miss check in the Gaussian pass. Submit/wait already includes the GPU work, so use the end-to-end figure for wall latency. The public API retains `ScanTimings::Routing` with a value of zero.
-
-### Synchronous C++ scans
-
-Link `raylidar::raylidar` and include `<raylidar/Simulator.h>`. Construct a `Simulator` from `ScanConfig` and call `LoadScene` once for each set of scene assets. Use `Scan(scene, mode, pose)` for a sweep at a world-space pose and `TraceRays(scene, mode, rays)` for explicit rays in the loaded scene's local coordinate system. `ScanScene::Info()` provides the origin used for that coordinate system.
-
-The configured Mesh, Gaussian, and Hybrid modes support GPU ray generation when `PreferGpuRayGeneration` is enabled and the raygen shader is available. The original two-path Mesh constructor keeps CPU ray generation. The synchronous methods return CPU results, with GPU pass times available in `ScanResult::Timings`.
+The report separates CPU generation, upload, submit/wait, and readback from GPU ray generation, the two trace passes, and hit copy. GPU trace time is the sum of the active Mesh and Gaussian passes, including the Hybrid miss check in the Gaussian pass. Submit/wait already includes the GPU work, so use the end-to-end figure for wall latency.
 
 ## C++ Naming
 

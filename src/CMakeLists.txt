@@ -7,7 +7,6 @@ add_subdirectory(simulation)
 
 target_sources(raylidar PRIVATE
     Simulator.cpp
-    version.cpp
 )
 
 target_link_libraries(raylidar PRIVATE
@@ -17,10 +16,6 @@ target_link_libraries(raylidar PRIVATE
 )
 
 target_compile_features(raylidar PUBLIC cxx_std_20)
-
-target_compile_definitions(raylidar PRIVATE
-    RAYLIDAR_VERSION="${PROJECT_VERSION}"
-)
 
 set_target_properties(raylidar PROPERTIES
     CXX_VISIBILITY_PRESET hidden

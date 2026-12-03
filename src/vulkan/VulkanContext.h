@@ -101,8 +101,6 @@ class VulkanContext
         return m_accelerationStructureProperties;
     }
 
-    void WaitIdle() const;
-
   private:
     void Initialize(const ContextDescription &description);
 

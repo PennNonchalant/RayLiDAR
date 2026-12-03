@@ -66,13 +66,6 @@ LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, s
 
 void WriteLidarFrame(const std::filesystem::path &path, const LidarFrame &frame)
 {
-    const std::size_t rayCount = static_cast<std::size_t>(frame.BeamCount) * frame.AzimuthCount;
-    if (frame.Ranges.size() != rayCount || frame.Points.size() != rayCount || frame.Sources.size() != rayCount ||
-        frame.Trust.size() != rayCount)
-    {
-        throw std::invalid_argument("LidarFrame arrays must have one entry per ray.");
-    }
-
     std::ofstream stream(path, std::ios::binary);
     if (!stream)
     {

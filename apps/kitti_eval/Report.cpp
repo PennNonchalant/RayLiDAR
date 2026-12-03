@@ -19,7 +19,7 @@ namespace sim = raylidar::simulation;
 constexpr float kEvaluationRangeMin = 1.5f;
 constexpr float kFarRange = 30.0f;
 
-void PrintTimings(const ScanPassTimings &timings, std::size_t rayCount, double frames = 1.0)
+void PrintTimings(const ScanTimings &timings, std::size_t rayCount, double frames = 1.0)
 {
     const double total = timings.Total / frames;
 
@@ -275,7 +275,7 @@ void RunVelodyneScans(Simulator &simulator, const ScanScene &scene, SceneMode mo
                       std::span<const sim::VelodynePose> poses, const std::filesystem::path &outputDirectory,
                       std::string_view outputPrefix)
 {
-    ScanPassTimings sum;
+    ScanTimings sum;
     double bestTrace = 1.0e30;
     std::vector<float> traceTimes;
     traceTimes.reserve(poses.size());

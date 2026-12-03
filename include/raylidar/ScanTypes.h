@@ -47,12 +47,7 @@ struct ScanTimings
     double CopyHits = 0.0;   // GPU: hit buffer -> readback buffer
     double SubmitWait = 0.0; // CPU: record, submit and wait for the GPU
     double Readback = 0.0;   // CPU: read hits back and build points
-    double Routing = 0.0;
-    double Total = 0.0; // CPU: the whole Simulator::Scan() call, wall time
-};
-
-struct ScanPassTimings : ScanTimings
-{
+    double Total = 0.0;      // CPU: the whole Simulator::Scan() call, wall time
     double MeshTrace = 0.0;
     double GaussianTrace = 0.0;
 };
@@ -61,7 +56,7 @@ struct ScanResult
 {
     std::vector<TraceHit> Hits;
     std::vector<std::array<float, 3>> Points;
-    ScanPassTimings Timings;
+    ScanTimings Timings;
     Pose WorldFromSensor{};
     std::uint32_t BeamCount = 0;
     std::uint32_t AzimuthCount = 0;

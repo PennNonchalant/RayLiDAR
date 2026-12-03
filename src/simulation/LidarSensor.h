@@ -12,12 +12,6 @@ namespace raylidar::simulation
 // Row-major 3x4 sensor-to-world transform: [R | t].
 using Transform = std::array<std::array<float, 4>, 3>;
 
-inline constexpr Transform kIdentityTransform{{
-    {1.0f, 0.0f, 0.0f, 0.0f},
-    {0.0f, 1.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 1.0f, 0.0f},
-}};
-
 // Defaults approximate the Velodyne HDL-64E used by KITTI-360.
 // Sensor frame: +x forward, +y left, +z up.
 struct LidarSensorDescription

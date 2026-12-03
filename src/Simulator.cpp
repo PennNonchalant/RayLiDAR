@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <span>
 #include <stdexcept>
-#include <type_traits>
 #include <utility>
 
 namespace raylidar
@@ -26,18 +25,10 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-constexpr const char *kMeshTraceShader = "LidarTrace.spv";
-constexpr const char *kRayGenShader = "LidarRayGen.spv";
-constexpr const char *kGaussianTraceShader = "GaussianTrace.spv";
-constexpr std::size_t kGaussianRaysPerDispatch = 32768;
-
 double MillisecondsSince(Clock::time_point start)
 {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Public <-> internal types. The public enums mirror the internal ones value for value, so they convert with a cast.
 
 template <typename A, typename B> constexpr bool SameValue(A a, B b)
 {
@@ -47,27 +38,6 @@ template <typename A, typename B> constexpr bool SameValue(A a, B b)
 static_assert(SameValue(SceneMode::Mesh, simulation::ScanMode::Mesh) &&
               SameValue(SceneMode::Gaussian, simulation::ScanMode::Gaussian) &&
               SameValue(SceneMode::Hybrid, simulation::ScanMode::Hybrid));
-
-static_assert(std::is_same_v<std::underlying_type_t<HitSource>, std::underlying_type_t<simulation::HitSource>>);
-static_assert(SameValue(HitSource::None, simulation::HitSource::None) &&
-              SameValue(HitSource::Mesh, simulation::HitSource::Mesh) &&
-              SameValue(HitSource::Gaussian, simulation::HitSource::Gaussian));
-
-static_assert(std::is_same_v<std::underlying_type_t<SurfaceTrust>, std::underlying_type_t<simulation::SurfaceTrust>>);
-static_assert(SameValue(SurfaceTrust::Unknown, simulation::SurfaceTrust::Unknown) &&
-              SameValue(SurfaceTrust::Trusted, simulation::SurfaceTrust::Trusted) &&
-              SameValue(SurfaceTrust::Untrusted, simulation::SurfaceTrust::Untrusted));
-
-template <typename To, typename From> std::vector<To> CastEach(const std::vector<From> &values)
-{
-    std::vector<To> result;
-    result.reserve(values.size());
-    for (const auto value : values)
-    {
-        result.push_back(static_cast<To>(value));
-    }
-    return result;
-}
 
 simulation::LidarSensorDescription ToSensorDescription(const SensorConfig &config)
 {
@@ -81,19 +51,6 @@ simulation::LidarSensorDescription ToSensorDescription(const SensorConfig &confi
     return description;
 }
 
-ScanConfig MakeScanConfig(const SimulatorConfig &config)
-{
-    const auto &shaders = config.ShaderDirectory;
-    return {
-        .Sensor = config.Sensor,
-        .MeshShader = config.Mode == SceneMode::Gaussian ? std::filesystem::path{} : shaders / kMeshTraceShader,
-        .GaussianShader = config.Mode == SceneMode::Mesh ? std::filesystem::path{} : shaders / kGaussianTraceShader,
-        .RayGenShader = shaders / kRayGenShader,
-        .GaussianRaysPerDispatch = kGaussianRaysPerDispatch,
-        .AlphaThreshold = config.Gaussian.AlphaThreshold,
-        .PreferGpuRayGeneration = config.PreferGpuRayGeneration,
-    };
-}
 } // namespace
 
 struct ScanScene::Impl
@@ -157,34 +114,10 @@ struct Simulator::Impl
     vulkan::VulkanContext Context;
     simulation::LidarSimulator Recorder;
     simulation::LidarScanReadback Readback;
-    SceneMode Mode = SceneMode::Mesh;
-    std::optional<ScanScene> DefaultScene;
 };
 
 Simulator::Simulator(const ScanConfig &config) : m_impl(std::make_unique<Impl>(config))
 {
-}
-
-Simulator::Simulator(const SimulatorConfig &config) : Simulator(MakeScanConfig(config))
-{
-    const auto proxyShader = config.ShaderDirectory / rt::kGaussianProxyShader;
-    m_impl->Mode = config.Mode;
-    m_impl->DefaultScene.emplace(LoadScene({
-        .MeshPath = config.Mode == SceneMode::Gaussian ? std::filesystem::path{} : config.MeshPath,
-        .GaussianPath = config.GaussianPath,
-        .GaussianProxyShader = config.Mode != SceneMode::Mesh && std::filesystem::is_regular_file(proxyShader)
-                                   ? proxyShader
-                                   : std::filesystem::path{},
-        .SigmaCutoff = config.Gaussian.SigmaCutoff,
-        .PruneGaussians = config.PruneGaussians,
-    }));
-}
-
-Simulator::Simulator(const std::filesystem::path &meshPath, const std::filesystem::path &traceShaderPath,
-                     const SensorConfig &sensor)
-    : Simulator(ScanConfig{.Sensor = sensor, .MeshShader = traceShaderPath})
-{
-    m_impl->DefaultScene.emplace(LoadScene({.MeshPath = meshPath}));
 }
 
 Simulator::~Simulator() = default;
@@ -296,41 +229,9 @@ ScanResult Simulator::TraceRays(const ScanScene &scene, SceneMode mode, std::spa
     return m_impl->Readback.Scan(scene.m_impl->Geometry, static_cast<simulation::ScanMode>(mode), rays);
 }
 
-ScanOutput Simulator::Scan(const Pose &worldFromSensor)
-{
-    const auto start = Clock::now();
-    const auto &scene = *m_impl->DefaultScene;
-    const auto sweep = Scan(scene, m_impl->Mode, worldFromSensor);
-    auto frame =
-        simulation::MakeLidarFrame(m_impl->Sensor, {0, worldFromSensor}, sweep.Hits, scene.UntrustedTriangles());
-    const auto &origin = scene.Info().Origin;
-
-    ScanOutput output;
-    output.Points.reserve(sweep.Points.size());
-    for (const auto &point : sweep.Points)
-    {
-        output.Points.push_back({point[0] + origin[0], point[1] + origin[1], point[2] + origin[2]});
-    }
-    output.Ranges = std::move(frame.Ranges);
-    output.SensorPoints = std::move(frame.Points);
-    output.Sources = CastEach<HitSource>(frame.Sources);
-    output.Trust = CastEach<SurfaceTrust>(frame.Trust);
-    output.WorldFromSensor = frame.WorldFromSensor;
-    output.BeamCount = frame.BeamCount;
-    output.AzimuthCount = frame.AzimuthCount;
-    output.Timings = sweep.Timings;
-    output.Timings.Total = MillisecondsSince(start);
-    return output;
-}
-
 std::uint32_t Simulator::RayCount() const noexcept
 {
     return m_impl->Sensor.RayCount();
-}
-
-SceneMode Simulator::Mode() const noexcept
-{
-    return m_impl->Mode;
 }
 
 bool Simulator::UsesGpuRayGeneration() const noexcept
@@ -341,20 +242,6 @@ bool Simulator::UsesGpuRayGeneration() const noexcept
 std::string_view Simulator::DeviceName() const noexcept
 {
     return m_impl->Context.PhysicalDeviceProperties().deviceName.data();
-}
-
-void Simulator::WriteFrame(const std::filesystem::path &path, const ScanOutput &output, std::uint32_t frameIndex)
-{
-    simulation::LidarFrame frame;
-    frame.Frame = frameIndex;
-    frame.BeamCount = output.BeamCount;
-    frame.AzimuthCount = output.AzimuthCount;
-    frame.WorldFromSensor = output.WorldFromSensor;
-    frame.Ranges = output.Ranges;
-    frame.Points = output.SensorPoints;
-    frame.Sources = CastEach<simulation::HitSource>(output.Sources);
-    frame.Trust = CastEach<simulation::SurfaceTrust>(output.Trust);
-    simulation::WriteLidarFrame(path, frame);
 }
 
 void Simulator::WriteFrame(const std::filesystem::path &path, const ScanScene &scene, const ScanResult &sweep,
