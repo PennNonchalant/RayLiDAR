@@ -1,11 +1,16 @@
 #pragma once
 
+#include <raylidar/ScanTypes.h>
 #include <raylidar/export.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace raylidar
@@ -76,29 +81,75 @@ struct SimulatorConfig
 
     bool PruneGaussians = true;
 
-    // Mesh mode only: generate rays on the GPU (about 2x faster per scan) when LidarRayGen.spv is in
-    // ShaderDirectory. Falls back to CPU ray generation otherwise; check Simulator::UsesGpuRayGeneration().
     bool PreferGpuRayGeneration = true;
 };
 
-// Row-major 4x4 world-from-sensor transform, in the same world frame as the scene (e.g. KITTI-360 T_W_V).
-// Must be rigid: an orthonormal rotation, a translation, and a last row of 0 0 0 1.
-using Pose = std::array<std::array<double, 4>, 4>;
-
-// Per-stage cost of one scan, in milliseconds. A stage that did not run is 0.
-// The cost of the simulation itself is RayGen + Trace. The other stages move data between the CPU and the GPU and
-// depend on what the caller does with the result.
-struct ScanTimings
+struct ScanConfig
 {
-    double Generate = 0.0;   // CPU: build rays from the pose
-    double Upload = 0.0;     // CPU: copy rays into the upload buffer
-    double RayGen = 0.0;     // GPU: ray generation dispatch
-    double Trace = 0.0;      // GPU: ray query dispatches, summed over passes
-    double CopyHits = 0.0;   // GPU: hit buffer -> readback buffer
-    double SubmitWait = 0.0; // CPU: record, submit and wait for the GPU
-    double Readback = 0.0;   // CPU: read hits back and build points
-    double Routing = 0.0;
-    double Total = 0.0; // CPU: the whole Simulator::Scan() call, wall time
+    SensorConfig Sensor;
+    std::filesystem::path MeshShader;
+    std::filesystem::path GaussianShader;
+    std::filesystem::path RayGenShader;
+    std::size_t GaussianRaysPerDispatch = 0;
+    float AlphaThreshold = 0.5f;
+    std::uint32_t HitBatchSize = 16;
+    bool CandidateAlphaBound = true;
+    bool PrefixAlphaBound = true;
+    bool TMaxBound = true;
+    bool PreferGpuRayGeneration = true;
+};
+
+struct SceneDescription
+{
+    std::filesystem::path MeshPath;
+    std::filesystem::path GaussianPath;
+    std::optional<std::array<double, 3>> Origin;
+    std::filesystem::path GaussianProxyShader;
+    float SigmaCutoff = 3.0f;
+    std::uint32_t GaussianBlasGroupSizeLog2 = 0;
+    bool PruneGaussians = true;
+    std::optional<bool> GpuMorton;
+};
+
+struct SceneInfo
+{
+    std::array<double, 3> Origin{};
+    std::size_t MeshVertexCount = 0;
+    std::size_t MeshTriangleCount = 0;
+    std::size_t GaussianInput = 0;
+    std::size_t GaussianCount = 0;
+    std::size_t GaussiansRemovedForOpacity = 0;
+    std::size_t GaussiansRemovedForScale = 0;
+    std::size_t GaussianBlasCount = 0;
+    std::uint32_t GaussiansPerBatch = 0;
+    std::size_t UntrustedTriangleCount = 0;
+    std::size_t TrianglesWithoutNearbySplats = 0;
+    bool GpuMorton = false;
+    double LoadMilliseconds = 0.0;
+    double TrustMilliseconds = 0.0;
+    double BuildMilliseconds = 0.0;
+    double AsBuildMilliseconds = 0.0;
+};
+
+class ScanScene
+{
+  public:
+    RAYLIDAR_EXPORT ~ScanScene();
+    RAYLIDAR_EXPORT ScanScene(ScanScene &&other) noexcept;
+    RAYLIDAR_EXPORT ScanScene &operator=(ScanScene &&other) noexcept;
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT const SceneInfo &Info() const noexcept;
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT std::span<const std::uint8_t> UntrustedTriangles() const noexcept;
+
+  private:
+    friend class Simulator;
+
+    struct Impl;
+    explicit ScanScene(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> m_impl;
 };
 
 // One sweep. Per-ray arrays have RayCount() = BeamCount * AzimuthCount entries, index = beam * AzimuthCount +
@@ -136,6 +187,7 @@ class Simulator
 {
   public:
     RAYLIDAR_EXPORT explicit Simulator(const SimulatorConfig &config);
+    RAYLIDAR_EXPORT explicit Simulator(const ScanConfig &config);
 
     // Mesh mode, kept for existing callers: rays are always generated on the CPU, as before SimulatorConfig existed.
     // traceShaderPath: compiled LidarTrace.spv. Use the SimulatorConfig constructor for GPU ray generation.
@@ -154,6 +206,15 @@ class Simulator
     RAYLIDAR_EXPORT ScanOutput Scan(const Pose &worldFromSensor);
 
     [[nodiscard]]
+    RAYLIDAR_EXPORT ScanScene LoadScene(const SceneDescription &description);
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT ScanResult Scan(const ScanScene &scene, SceneMode mode, const Pose &worldFromSensor);
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT ScanResult TraceRays(const ScanScene &scene, SceneMode mode, std::span<const LocalRay> rays);
+
+    [[nodiscard]]
     RAYLIDAR_EXPORT std::uint32_t RayCount() const noexcept;
 
     [[nodiscard]]
@@ -162,10 +223,16 @@ class Simulator
     [[nodiscard]]
     RAYLIDAR_EXPORT bool UsesGpuRayGeneration() const noexcept;
 
+    [[nodiscard]]
+    RAYLIDAR_EXPORT std::string_view DeviceName() const noexcept;
+
     // Writes one sweep as a .rlf file (read it in Python with python/raylidar_frame.py).
     // Throws std::invalid_argument when the per-ray arrays do not match BeamCount * AzimuthCount.
     RAYLIDAR_EXPORT static void WriteFrame(const std::filesystem::path &path, const ScanOutput &output,
                                            std::uint32_t frameIndex = 0);
+
+    RAYLIDAR_EXPORT void WriteFrame(const std::filesystem::path &path, const ScanScene &scene, const ScanResult &sweep,
+                                    std::uint32_t frameIndex = 0) const;
 
   private:
     struct Impl;

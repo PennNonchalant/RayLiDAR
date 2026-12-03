@@ -1,27 +1,22 @@
 #pragma once
 
 #include "simulation/KittiBundle.h"
-#include "simulation/LidarScanReadback.h"
+#include <raylidar/Simulator.h>
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <span>
 #include <string_view>
 
 namespace raylidar::kitti
 {
-using TraceFrame = std::function<simulation::ScanResult(const simulation::Transform &, std::span<const rt::Ray>)>;
-
-void EvaluateGtRays(const simulation::GtRays &gt, const simulation::ScanResult &result, std::string_view sceneName,
+void EvaluateGtRays(const simulation::GtRays &gt, const ScanResult &result, std::string_view sceneName,
                     const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory);
-void PrintComparison(const simulation::GtRays &gt, const simulation::ScanResult &mesh,
-                     const simulation::ScanResult &gaussian, const simulation::ScanResult &hybrid,
-                     std::span<const std::uint8_t> untrustedTriangles);
-void PrintHybridRouting(const simulation::GtRays &gt, const simulation::ScanResult &hybrid);
-void RunVelodyneScans(const simulation::LidarSensor &sensor, std::span<const simulation::VelodynePose> poses,
-                      const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory,
-                      std::string_view outputPrefix, std::span<const std::uint8_t> untrustedTriangles, bool gpuRayGen,
-                      const TraceFrame &trace);
+void PrintComparison(const simulation::GtRays &gt, const ScanResult &mesh, const ScanResult &gaussian,
+                     const ScanResult &hybrid, std::span<const std::uint8_t> untrustedTriangles);
+void PrintHybridRouting(const simulation::GtRays &gt, const ScanResult &hybrid);
+void RunVelodyneScans(Simulator &simulator, const ScanScene &scene, SceneMode mode,
+                      std::span<const simulation::VelodynePose> poses, const std::filesystem::path &outputDirectory,
+                      std::string_view outputPrefix);
 } // namespace raylidar::kitti

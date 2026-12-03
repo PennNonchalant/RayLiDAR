@@ -214,7 +214,7 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     sim::LidarScanReadback simulator(context, recorder, sensor);
     const auto result = simulator.Scan(scene, sim::ScanMode::Mesh, rays);
 
-    const auto checkWall = [&rays, &sensor](const sim::ScanResult &scan, std::string_view name) {
+    const auto checkWall = [&rays, &sensor](const raylidar::ScanResult &scan, std::string_view name) {
         std::size_t expectedHits = 0;
 
         for (std::size_t index = 0; index < rays.size(); ++index)

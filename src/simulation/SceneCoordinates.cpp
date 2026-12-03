@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <limits>
 
 namespace raylidar::simulation
 {
-std::array<double, 3> BoundingBoxCenter(std::span<const std::array<double, 3>> positions)
+namespace
+{
+template <typename Item, typename Position>
+std::array<double, 3> BoundingBoxCenter(std::span<const Item> items, Position getPosition)
 {
     constexpr double largest = std::numeric_limits<double>::max();
     constexpr double lowest = std::numeric_limits<double>::lowest();
@@ -14,12 +18,13 @@ std::array<double, 3> BoundingBoxCenter(std::span<const std::array<double, 3>> p
     std::array<double, 3> minimum{largest, largest, largest};
     std::array<double, 3> maximum{lowest, lowest, lowest};
 
-    for (const auto &position : positions)
+    for (const auto &item : items)
     {
+        const auto &position = std::invoke(getPosition, item);
         for (std::size_t axis = 0; axis < 3; ++axis)
         {
-            minimum[axis] = std::min(minimum[axis], position[axis]);
-            maximum[axis] = std::max(maximum[axis], position[axis]);
+            minimum[axis] = std::min(minimum[axis], static_cast<double>(position[axis]));
+            maximum[axis] = std::max(maximum[axis], static_cast<double>(position[axis]));
         }
     }
 
@@ -28,6 +33,17 @@ std::array<double, 3> BoundingBoxCenter(std::span<const std::array<double, 3>> p
         0.5 * (minimum[1] + maximum[1]),
         0.5 * (minimum[2] + maximum[2]),
     };
+}
+} // namespace
+
+std::array<double, 3> BoundingBoxCenter(std::span<const std::array<double, 3>> positions)
+{
+    return BoundingBoxCenter(positions, std::identity{});
+}
+
+std::array<double, 3> BoundingBoxCenter(std::span<const rt::Gaussian> gaussians)
+{
+    return BoundingBoxCenter(gaussians, &rt::Gaussian::Center);
 }
 
 std::vector<std::array<float, 3>> ToLocalFloat(std::span<const std::array<double, 3>> positions,

@@ -76,6 +76,13 @@ GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands,
     return {rays.Handle(), m_hitBuffer.Handle(), rayCount};
 }
 
+void LidarSimulator::ResizeHitBuffer(const vulkan::VulkanContext &context, std::uint32_t rayCount)
+{
+    m_hitBuffer = vulkan::Buffer(context, {rayCount * sizeof(rt::Hit), vk::BufferUsageFlagBits::eStorageBuffer |
+                                                                           vk::BufferUsageFlagBits::eTransferSrc});
+    m_maxRayCount = rayCount;
+}
+
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
                                        const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {

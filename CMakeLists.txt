@@ -69,6 +69,7 @@ add_executable(raylidar_kitti_eval
 )
 
 target_link_libraries(raylidar_kitti_eval PRIVATE
+    raylidar::raylidar
     raylidar_simulation
 )
 

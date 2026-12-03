@@ -1,15 +1,7 @@
 #include "Report.h"
 
-#include "rt/GaussianScene.h"
-#include "rt/MeshScene.h"
-#include "simulation/LidarScanReadback.h"
-#include "simulation/PlyIO.h"
-#include "simulation/ScanScene.h"
-#include "simulation/SceneCoordinates.h"
-#include "simulation/TriangleTrust.h"
-#include "vulkan/VulkanContext.h"
+#include <raylidar/Simulator.h>
 
-#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -26,16 +18,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace
 {
 namespace fs = std::filesystem;
 namespace kitti = raylidar::kitti;
-namespace rt = raylidar::rt;
 namespace sim = raylidar::simulation;
-namespace vulkan = raylidar::vulkan;
 
 using Clock = std::chrono::steady_clock;
 
@@ -50,20 +38,12 @@ enum class Mode
 struct Options
 {
     Mode RunMode = Mode::Mesh;
-    fs::path MeshShader;
-    fs::path GaussianShader;
+    raylidar::ScanConfig Scan;
+    raylidar::SceneDescription Scene;
     fs::path MeshBundle;
     fs::path GaussianBundle;
     fs::path OutputDirectory;
-    float SigmaCutoff = 0.0f;
-    float AlphaThreshold = 0.0f;
-    rt::GaussianTraceOptions GaussianOptions;
-    std::uint32_t BlasGroupSizeLog2 = rt::kDefaultGaussianBlasGroupSizeLog2;
-    std::size_t GaussianChunkSize = 0;
-    bool GpuRayGen = true;
     bool GpuGaussianProxy = true;
-    std::optional<bool> GpuMorton;
-    bool PruneGaussians = true;
 };
 
 void PrintUsage(std::ostream &out)
@@ -76,7 +56,7 @@ void PrintUsage(std::ostream &out)
         << "  --ray-gen <cpu|gpu>             sweep ray generation (default gpu)\n"
         << "                                 gpu uses LidarRayGen.spv beside the first trace shader\n"
         << "Gaussian options (--gaussian, --hybrid, --compare):\n"
-        << "  --hit-batch-size <K>            batch size (default " << rt::kDefaultGaussianHitBatchSize << ")\n"
+        << "  --hit-batch-size <K>            batch size (default " << raylidar::ScanConfig{}.HitBatchSize << ")\n"
         << "  --gaussian-blas <log2|single>   single (default) or 0 for one BLAS, positive log2 for Morton groups\n"
         << "  --gaussian-proxy <cpu|gpu>     triangle proxy generation (default gpu)\n"
         << "                                 gpu uses GaussianProxy.spv beside GaussianTrace.spv\n"
@@ -102,28 +82,28 @@ std::optional<Options> ParseOptions(std::span<char *> args)
     std::size_t next = 0;
     if (mode == "--mesh" && args.size() >= 3)
     {
-        options.MeshShader = args[1];
+        options.Scan.MeshShader = args[1];
         options.MeshBundle = args[2];
         next = 3;
     }
     else if (mode == "--gaussian" && args.size() >= 5)
     {
         options.RunMode = Mode::Gaussian;
-        options.GaussianShader = args[1];
+        options.Scan.GaussianShader = args[1];
         options.GaussianBundle = args[2];
-        options.SigmaCutoff = std::stof(args[3]);
-        options.AlphaThreshold = std::stof(args[4]);
+        options.Scene.SigmaCutoff = std::stof(args[3]);
+        options.Scan.AlphaThreshold = std::stof(args[4]);
         next = 5;
     }
     else if ((mode == "--hybrid" || mode == "--compare") && args.size() >= 7)
     {
         options.RunMode = mode == "--hybrid" ? Mode::Hybrid : Mode::Compare;
-        options.MeshShader = args[1];
-        options.GaussianShader = args[2];
+        options.Scan.MeshShader = args[1];
+        options.Scan.GaussianShader = args[2];
         options.MeshBundle = args[3];
         options.GaussianBundle = args[4];
-        options.SigmaCutoff = std::stof(args[5]);
-        options.AlphaThreshold = std::stof(args[6]);
+        options.Scene.SigmaCutoff = std::stof(args[5]);
+        options.Scan.AlphaThreshold = std::stof(args[6]);
         next = 7;
     }
     else
@@ -141,7 +121,7 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         const std::string_view value = args[next + 1];
         if (flag == "--ray-gen" && (value == "cpu" || value == "gpu"))
         {
-            options.GpuRayGen = value == "gpu";
+            options.Scan.PreferGpuRayGeneration = value == "gpu";
         }
         else if (options.RunMode == Mode::Mesh)
         {
@@ -149,11 +129,12 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         }
         else if (flag == "--hit-batch-size")
         {
-            options.GaussianOptions.HitBatchSize = static_cast<std::uint32_t>(std::stoul(args[next + 1]));
+            options.Scan.HitBatchSize = static_cast<std::uint32_t>(std::stoul(args[next + 1]));
         }
         else if (flag == "--gaussian-blas")
         {
-            options.BlasGroupSizeLog2 = value == "single" ? 0u : static_cast<std::uint32_t>(std::stoul(args[next + 1]));
+            options.Scene.GaussianBlasGroupSizeLog2 =
+                value == "single" ? 0u : static_cast<std::uint32_t>(std::stoul(args[next + 1]));
         }
         else if (flag == "--gaussian-proxy" && (value == "cpu" || value == "gpu"))
         {
@@ -161,7 +142,7 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         }
         else if (flag == "--gaussian-morton" && (value == "cpu" || value == "gpu"))
         {
-            options.GpuMorton = value == "gpu";
+            options.Scene.GpuMorton = value == "gpu";
         }
         else if (flag == "--gaussian-chunk-size")
         {
@@ -172,23 +153,23 @@ std::optional<Options> ParseOptions(std::span<char *> args)
             {
                 return std::nullopt;
             }
-            options.GaussianChunkSize = log2 == 0 ? 0 : std::size_t{1} << log2;
+            options.Scan.GaussianRaysPerDispatch = log2 == 0 ? 0 : std::size_t{1} << log2;
         }
         else if (flag == "--gaussian-prune" && (value == "on" || value == "off"))
         {
-            options.PruneGaussians = value == "on";
+            options.Scene.PruneGaussians = value == "on";
         }
         else if (flag == "--tmax-bound" && (value == "on" || value == "off"))
         {
-            options.GaussianOptions.TMaxBound = value == "on";
+            options.Scan.TMaxBound = value == "on";
         }
         else if (flag == "--candidate-alpha-bound" && (value == "on" || value == "off"))
         {
-            options.GaussianOptions.CandidateAlphaBound = value == "on";
+            options.Scan.CandidateAlphaBound = value == "on";
         }
         else if (flag == "--prefix-alpha-bound" && (value == "on" || value == "off"))
         {
-            options.GaussianOptions.PrefixAlphaBound = value == "on";
+            options.Scan.PrefixAlphaBound = value == "on";
         }
         else
         {
@@ -203,19 +184,20 @@ std::optional<Options> ParseOptions(std::span<char *> args)
     return options;
 }
 
-void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options, bool gpuMorton)
+void PrintGaussianConfiguration(const raylidar::SceneInfo &scene, const Options &options)
 {
-    const auto mortonBackend = gpuMorton ? "GPU" : "CPU";
-    const auto &trace = options.GaussianOptions;
-    std::cout << "Gaussian BLASes:    " << scene.BlasCount() << " (up to " << scene.GaussiansPerBatch()
+    const auto mortonBackend = scene.GpuMorton ? "GPU" : "CPU";
+    const auto &trace = options.Scan;
+    std::cout << "Gaussian BLASes:    " << scene.GaussianBlasCount << " (up to " << scene.GaussiansPerBatch
               << " splats each)\n"
               << "Gaussian proxy generation: " << (options.GpuGaussianProxy ? "GPU" : "CPU") << '\n'
-              << "Gaussian Morton:    " << (scene.GaussianIndexStride() == 0 ? "off" : mortonBackend) << '\n'
+              << "Gaussian Morton:    " << (options.Scene.GaussianBlasGroupSizeLog2 == 0 ? "off" : mortonBackend)
+              << '\n'
               << "Gaussian trace:     K=" << trace.HitBatchSize << ", TMax bound=" << (trace.TMaxBound ? "on" : "off")
               << ", candidate alpha bound=" << (trace.TMaxBound && trace.CandidateAlphaBound ? "on" : "off")
-              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n';
-    std::cout << "Gaussian ray indices per dispatch window: "
-              << (options.GaussianChunkSize == 0 ? "device limit" : std::to_string(options.GaussianChunkSize))
+              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n'
+              << "Gaussian ray indices per dispatch window: "
+              << (trace.GaussianRaysPerDispatch == 0 ? "device limit" : std::to_string(trace.GaussianRaysPerDispatch))
               << " (one submission per scan)\n";
     if (options.RunMode == Mode::Hybrid || options.RunMode == Mode::Compare)
     {
@@ -229,178 +211,123 @@ void RunEvaluation(const Options &options)
     const bool useGaussian = options.RunMode != Mode::Mesh;
     const bool compare = options.RunMode == Mode::Compare;
     const auto &bundle = useMesh ? options.MeshBundle : options.GaussianBundle;
-    const auto loadStart = Clock::now();
+
+    const auto poseStart = Clock::now();
     const auto poses = sim::LoadVelodynePoses(bundle / "camera" / "camera_params.json");
-    const auto mesh = useMesh ? sim::PlyIO::LoadMesh(options.MeshBundle / "mesh" / "mesh.ply") : sim::MeshData{};
-    const auto origin = [&] {
-        if (useMesh)
-        {
-            return sim::BoundingBoxCenter(mesh.Positions);
-        }
+    const auto poseLoad = Clock::now() - poseStart;
+    auto sceneDescription = options.Scene;
+    if (useMesh)
+    {
+        sceneDescription.MeshPath = options.MeshBundle / "mesh" / "mesh.ply";
+    }
+    else
+    {
         const auto &pose = poses.front().WorldFromVelodyne;
-        return std::array{pose[0][3], pose[1][3], pose[2][3]};
-    }();
-    const auto positions = sim::ToLocalFloat(mesh.Positions, origin);
-    sim::GaussianLoadStats gaussianStats;
-    std::vector<rt::Gaussian> gaussians;
+        sceneDescription.Origin = std::array{pose[0][3], pose[1][3], pose[2][3]};
+    }
     if (useGaussian)
     {
-        auto gaussianData = sim::PlyIO::LoadGaussians(options.GaussianBundle / "gs" / "2dgs" / "point_cloud.ply",
-                                                      options.PruneGaussians);
-        gaussianStats = gaussianData.Stats;
-        gaussians = std::move(gaussianData.Splats);
-        sim::ShiftGaussians(gaussians, origin);
+        sceneDescription.GaussianPath = options.GaussianBundle / "gs" / "2dgs" / "point_cloud.ply";
+        if (options.GpuGaussianProxy)
+        {
+            sceneDescription.GaussianProxyShader = options.Scan.GaussianShader.parent_path() / "GaussianProxy.spv";
+        }
     }
+
+    auto scan = options.Scan;
+    const auto &firstShader = useMesh ? scan.MeshShader : scan.GaussianShader;
+    scan.RayGenShader = firstShader.parent_path() / "LidarRayGen.spv";
+    const auto setupStart = Clock::now();
+    raylidar::Simulator simulator(scan);
+    const double setupMilliseconds = std::chrono::duration<double, std::milli>(Clock::now() - setupStart).count();
+    if (scan.PreferGpuRayGeneration && !simulator.UsesGpuRayGeneration())
+    {
+        throw std::runtime_error("Could not load ray generation shader: " + scan.RayGenShader.string());
+    }
+    const auto scene = simulator.LoadScene(sceneDescription);
+    const auto &info = scene.Info();
+    const auto &origin = info.Origin;
+    const auto gtStart = Clock::now();
     const auto gt = sim::LoadGtRays(bundle / "gt_rays" / "gt_rays.bin", origin);
-    const auto loadSeconds = std::chrono::duration<double>(Clock::now() - loadStart).count();
+    const double loadSeconds =
+        info.LoadMilliseconds / 1.0e3 + std::chrono::duration<double>(poseLoad + (Clock::now() - gtStart)).count();
 
     std::cout << std::fixed << std::setprecision(3);
     if (useMesh)
     {
-        std::cout << "Mesh: " << positions.size() << " vertices, " << mesh.Indices.size() / 3 << " triangles\n";
+        std::cout << "Mesh: " << info.MeshVertexCount << " vertices, " << info.MeshTriangleCount << " triangles\n";
     }
     if (useGaussian)
     {
-        std::cout << "2D Gaussian: " << gaussians.size() << " splats\n"
-                  << "Gaussian prune: " << (options.PruneGaussians ? "on" : "off")
-                  << " (opacity >= " << sim::kGaussianPruneOpacityMin
-                  << ", max_scale <= " << sim::kGaussianPruneMaxScale << ")\n";
-        if (options.PruneGaussians)
+        std::cout << "2D Gaussian: " << info.GaussianCount << " splats\n"
+                  << "Gaussian prune: " << (sceneDescription.PruneGaussians ? "on" : "off") << '\n';
+        if (sceneDescription.PruneGaussians)
         {
-            std::cout << "Gaussian load: input " << gaussianStats.Input << ", kept " << gaussianStats.Kept
-                      << ", removed opacity " << gaussianStats.RemovedOpacity << ", removed scale "
-                      << gaussianStats.RemovedScale << '\n';
+            std::cout << "Gaussian load: input " << info.GaussianInput << ", kept " << info.GaussianCount
+                      << ", removed opacity " << info.GaussiansRemovedForOpacity << ", removed scale "
+                      << info.GaussiansRemovedForScale << '\n';
         }
+        PrintGaussianConfiguration(info, options);
     }
     std::cout << "Local origin (W):   " << origin[0] << ", " << origin[1] << ", " << origin[2] << '\n'
               << "Loaded in " << loadSeconds << " s\n"
-              << "Sweep ray generation: " << (options.GpuRayGen ? "GPU" : "CPU") << '\n';
-
-    sim::TriangleTrustResult trust;
+              << "Sweep ray generation: " << (simulator.UsesGpuRayGeneration() ? "GPU" : "CPU") << '\n';
     if (useMesh && useGaussian)
     {
-        const sim::TriangleTrustSettings settings;
-        const auto trustStart = Clock::now();
-        trust = sim::FindUntrustedTriangles(positions, mesh.Indices, gaussians, settings);
-        const auto seconds = std::chrono::duration<double>(Clock::now() - trustStart).count();
-        std::cout << "Untrusted triangles (> " << settings.MaxPlaneDistance << " m from the 2D Gaussian surface): "
-                  << 100.0 * static_cast<double>(trust.UntrustedCount) / static_cast<double>(trust.Untrusted.size())
-                  << " % (" << trust.NoNearbySplatCount << " with no splat nearby), computed in " << seconds << " s\n";
+        std::cout << "Untrusted triangles: "
+                  << 100.0 * static_cast<double>(info.UntrustedTriangleCount) /
+                         static_cast<double>(scene.UntrustedTriangles().size())
+                  << " % (" << info.TrianglesWithoutNearbySplats << " with no splat nearby), computed in "
+                  << info.TrustMilliseconds / 1.0e3 << " s\n";
     }
-
-    vulkan::VulkanContext context;
-    std::cout << "Device:             " << context.PhysicalDeviceProperties().deviceName.data() << '\n';
-    const bool grouped = useGaussian && options.BlasGroupSizeLog2 != 0;
-    const bool gpuMortonSupported = options.GpuGaussianProxy && context.SupportsGpuMorton();
-    const bool gpuMorton = grouped && options.GpuMorton.value_or(gpuMortonSupported);
-    if (gpuMorton && !gpuMortonSupported)
-    {
-        throw std::invalid_argument("GPU Morton requires GPU proxy generation and Vulkan GPU Morton support");
-    }
-    const rt::MeshDescription meshDescription{positions, mesh.Indices};
-    const rt::MeshInstanceDescription instance{};
-    sim::ScanSceneDescription sceneDescription;
-    if (useMesh)
-    {
-        sceneDescription.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1)};
-    }
-    if (useGaussian)
-    {
-        const auto proxyShader =
-            options.GpuGaussianProxy ? options.GaussianShader.parent_path() / rt::kGaussianProxyShader : fs::path{};
-        sceneDescription.Gaussians = rt::GaussianSceneDescription{
-            .Gaussians = gaussians,
-            .SigmaCutoff = options.SigmaCutoff,
-            .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
-            .ProxyShader = proxyShader,
-            .GpuMorton = gpuMorton,
-        };
-    }
-    const auto buildStart = Clock::now();
-    const sim::ScanScene scene(context, sceneDescription);
-    const sim::LidarSensor sensor(sim::LidarSensorDescription{});
-    const auto capacity = static_cast<std::uint32_t>(std::max<std::size_t>(gt.Rays.size(), sensor.RayCount()));
-    const auto &firstShader = useMesh ? options.MeshShader : options.GaussianShader;
-    sim::LidarSimulator recorder(
-        context, sensor,
-        {.MeshShader = options.MeshShader,
-         .GaussianShader = options.GaussianShader,
-         .RayGenShader = options.GpuRayGen ? firstShader.parent_path() / "LidarRayGen.spv" : fs::path{},
-         .GaussianOptions = options.GaussianOptions,
-         .MaxRayCount = capacity,
-         .GaussianRaysPerDispatch = options.GaussianChunkSize,
-         .AlphaThreshold = options.AlphaThreshold});
-    sim::LidarScanReadback simulator(context, recorder, sensor);
-    if (useGaussian)
-    {
-        PrintGaussianConfiguration(*scene.Gaussians(), options, gpuMorton);
-    }
-    const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();
-    std::cout << "Scene AS build: " << scene.AsBuildMilliseconds() << " ms\n"
-              << "Scene and pipeline setup: " << buildMs << " ms\n";
+    std::cout << "Device:             " << simulator.DeviceName() << '\n'
+              << "Scene AS build: " << info.AsBuildMilliseconds << " ms\n"
+              << "Scene setup: " << info.BuildMilliseconds << " ms\n"
+              << "Device and pipeline setup: " << setupMilliseconds << " ms\n";
 
     if (!options.OutputDirectory.empty())
     {
         fs::create_directories(options.OutputDirectory);
     }
 
-    const auto trace = [&](sim::ScanMode mode, std::span<const rt::Ray> rays) {
-        return simulator.Scan(scene, mode, rays);
-    };
+    const auto trace = [&](raylidar::SceneMode mode) { return simulator.TraceRays(scene, mode, gt.Rays); };
 
     if (compare)
     {
-        const auto meshResult = trace(sim::ScanMode::Mesh, gt.Rays);
-        const auto gaussianResult = trace(sim::ScanMode::Gaussian, gt.Rays);
-        const auto hybridResult = trace(sim::ScanMode::Hybrid, gt.Rays);
-        kitti::PrintComparison(gt, meshResult, gaussianResult, hybridResult, trust.Untrusted);
+        const auto meshResult = trace(raylidar::SceneMode::Mesh);
+        const auto gaussianResult = trace(raylidar::SceneMode::Gaussian);
+        const auto hybridResult = trace(raylidar::SceneMode::Hybrid);
+        kitti::PrintComparison(gt, meshResult, gaussianResult, hybridResult, scene.UntrustedTriangles());
     }
     else if (options.RunMode == Mode::Hybrid)
     {
-        const auto result = trace(sim::ScanMode::Hybrid, gt.Rays);
+        const auto result = trace(raylidar::SceneMode::Hybrid);
         kitti::EvaluateGtRays(gt, result, "Hybrid", origin, options.OutputDirectory);
         kitti::PrintHybridRouting(gt, result);
     }
     else
     {
-        const auto result = trace(useMesh ? sim::ScanMode::Mesh : sim::ScanMode::Gaussian, gt.Rays);
+        const auto result = trace(useMesh ? raylidar::SceneMode::Mesh : raylidar::SceneMode::Gaussian);
         kitti::EvaluateGtRays(gt, result, useMesh ? "Mesh" : "2D Gaussian", origin, options.OutputDirectory);
     }
 
-    const auto runSweeps = [&](sim::ScanMode mode, std::string_view label, std::string_view prefix) {
-        std::size_t routedRays = 0;
-        const auto traceSweep = [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-            auto result = options.GpuRayGen ? simulator.Scan(scene, mode, sensorToWorld) : trace(mode, rays);
-            if (mode == sim::ScanMode::Hybrid)
-            {
-                const auto meshHits = std::ranges::count(result.Hits, rt::HitSource::Mesh, &rt::Hit::Source);
-                routedRays += result.Hits.size() - static_cast<std::size_t>(meshHits);
-            }
-            return result;
-        };
+    const auto runSweeps = [&](raylidar::SceneMode mode, std::string_view label, std::string_view prefix) {
         std::cout << "\n--- " << label << " ---\n";
-        kitti::RunVelodyneScans(sensor, poses, origin, options.OutputDirectory, prefix, trust.Untrusted,
-                                options.GpuRayGen, traceSweep);
-        if (mode == sim::ScanMode::Hybrid)
-        {
-            const auto rayCount = static_cast<double>(poses.size()) * sensor.RayCount();
-            std::cout << "Hybrid HDL-64E: " << 100.0 * static_cast<double>(routedRays) / rayCount
-                      << " % of rays sent to Gaussian\n";
-        }
+        kitti::RunVelodyneScans(simulator, scene, mode, poses, options.OutputDirectory, prefix);
     };
 
     if (compare || options.RunMode == Mode::Mesh)
     {
-        runSweeps(sim::ScanMode::Mesh, "Mesh only",
-                  compare ? "mesh_" : (options.GpuRayGen ? "velodyne_gpu_" : "velodyne_"));
+        runSweeps(raylidar::SceneMode::Mesh, "Mesh only",
+                  compare ? "mesh_" : (options.Scan.PreferGpuRayGeneration ? "velodyne_gpu_" : "velodyne_"));
     }
     if (compare || options.RunMode == Mode::Gaussian)
     {
-        runSweeps(sim::ScanMode::Gaussian, "Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_");
+        runSweeps(raylidar::SceneMode::Gaussian, "Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_");
     }
     if (useMesh && useGaussian)
     {
-        runSweeps(sim::ScanMode::Hybrid, "Hybrid", "hybrid_");
+        runSweeps(raylidar::SceneMode::Hybrid, "Hybrid", "hybrid_");
     }
 
     if (!options.OutputDirectory.empty())

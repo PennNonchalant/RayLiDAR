@@ -80,6 +80,10 @@ class LidarSimulator
                            const Transform &localFromSensor, vk::QueryPool timestamps = {});
 
   private:
+    friend class LidarScanReadback;
+
+    void ResizeHitBuffer(const vulkan::VulkanContext &context, std::uint32_t rayCount);
+
     GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
                             const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps);
 

@@ -243,29 +243,32 @@ void MeshModeScansWall(const Fixture &fixture)
 
 void CpuAndGpuRayGenerationAgree(const Fixture &fixture)
 {
-    auto config = fixture.Config(raylidar::SceneMode::Mesh);
-    config.GaussianPath.clear();
-
-    config.PreferGpuRayGeneration = false;
-    raylidar::Simulator cpu(config);
-    Check(!cpu.UsesGpuRayGeneration(), "PreferGpuRayGeneration = false must generate rays on the CPU.");
-
-    config.PreferGpuRayGeneration = true;
-    raylidar::Simulator gpu(config);
     const bool shaderFound = std::filesystem::is_regular_file(fixture.TraceShader.parent_path() / "LidarRayGen.spv");
-    Check(gpu.UsesGpuRayGeneration() == shaderFound, "GPU ray generation must be used exactly when its shader exists.");
-
-    const auto cpuOutput = cpu.Scan(kIdentity);
-    const auto gpuOutput = gpu.Scan(kIdentity);
-    CheckWallScan(cpu, cpuOutput);
-    CheckWallScan(gpu, gpuOutput);
-
-    std::size_t different = 0;
-    for (std::size_t index = 0; index < cpuOutput.Ranges.size(); ++index)
+    for (const auto mode : {raylidar::SceneMode::Mesh, raylidar::SceneMode::Gaussian, raylidar::SceneMode::Hybrid})
     {
-        different += std::abs(cpuOutput.Ranges[index] - gpuOutput.Ranges[index]) > 1.0e-3f ? 1 : 0;
+        auto config = fixture.Config(mode);
+
+        config.PreferGpuRayGeneration = false;
+        raylidar::Simulator cpu(config);
+        Check(!cpu.UsesGpuRayGeneration(), "PreferGpuRayGeneration = false must generate rays on the CPU.");
+
+        config.PreferGpuRayGeneration = true;
+        raylidar::Simulator gpu(config);
+        Check(gpu.UsesGpuRayGeneration() == shaderFound,
+              "GPU ray generation must be used exactly when its shader exists.");
+
+        const auto cpuOutput = cpu.Scan(kIdentity);
+        const auto gpuOutput = gpu.Scan(kIdentity);
+        CheckWallScan(cpu, cpuOutput);
+        CheckWallScan(gpu, gpuOutput);
+
+        std::size_t different = 0;
+        for (std::size_t index = 0; index < cpuOutput.Ranges.size(); ++index)
+        {
+            different += std::abs(cpuOutput.Ranges[index] - gpuOutput.Ranges[index]) > 1.0e-3f ? 1 : 0;
+        }
+        Check(different <= kEdgeTolerance, std::to_string(different) + " rays differ between CPU and GPU generation.");
     }
-    Check(different <= kEdgeTolerance, std::to_string(different) + " rays differ between CPU and GPU generation.");
 }
 
 void GaussianModeScansWall(const Fixture &fixture)
@@ -316,6 +319,63 @@ void WriteFrameMatchesFormat(const Fixture &fixture)
                                        "WriteFrame with a short Trust array");
 }
 
+void ExplicitSceneScansAndTracesRays(const Fixture &fixture)
+{
+    const auto shaders = fixture.TraceShader.parent_path();
+    raylidar::Simulator simulator(raylidar::ScanConfig{
+        .Sensor = {.BeamCount = 1, .AzimuthCount = 4},
+        .MeshShader = fixture.TraceShader,
+        .GaussianShader = shaders / "GaussianTrace.spv",
+        .RayGenShader = fixture.Directory / "missing-raygen.spv",
+    });
+    Check(!simulator.UsesGpuRayGeneration(), "Missing ray generation shader must select CPU rays.");
+
+    const std::array origin{2.0, 0.0, 0.0};
+    const auto scene =
+        simulator.LoadScene({.MeshPath = fixture.MeshPath, .GaussianPath = fixture.SplatPath, .Origin = origin});
+    Check(scene.Info().Origin == origin && scene.Info().MeshTriangleCount == 2 && scene.Info().GaussianBlasCount == 1,
+          "Unexpected scene metadata.");
+    const auto initialSweep = simulator.Scan(scene, raylidar::SceneMode::Mesh, kIdentity);
+    Check(!initialSweep.Points.empty(), "The initial sweep must hit the scene before growing the upload buffers.");
+
+    const raylidar::LocalRay forward{.Origin = {1.0f, 0.25f, 0.4f}, .Direction = {1.0f, 0.0f, 0.0f}};
+    auto shortRay = forward;
+    shortRay.TMax = 6.5f;
+    auto lateRay = forward;
+    lateRay.TMin = 7.5f;
+    const std::array rays{forward, shortRay, forward, lateRay, forward, shortRay, forward};
+    for (const auto mode : {raylidar::SceneMode::Mesh, raylidar::SceneMode::Gaussian, raylidar::SceneMode::Hybrid})
+    {
+        const auto traces = simulator.TraceRays(scene, mode, rays);
+        const auto source =
+            mode == raylidar::SceneMode::Gaussian ? raylidar::TraceHitSource::Gaussian : raylidar::TraceHitSource::Mesh;
+        Check(traces.Hits.size() == rays.size() && traces.Points.size() == 4, "Unexpected traced ray or point count.");
+        Check(traces.Timings.RayGen == 0.0, "Explicit rays must skip ray generation.");
+        for (std::size_t index = 0; index < rays.size(); ++index)
+        {
+            const auto &hit = traces.Hits[index];
+            if (index % 2 == 0)
+            {
+                Check(hit.Source == source && std::abs(hit.T - 7.0f) < 1.0e-3f, "Unexpected hit source or range.");
+                Check(source != raylidar::TraceHitSource::Mesh || hit.PrimitiveId < 2, "Unexpected mesh primitive.");
+            }
+            else
+            {
+                Check(hit.Source == raylidar::TraceHitSource::None, "Ray bounds must be applied in input order.");
+            }
+        }
+
+        const auto sweep = simulator.Scan(scene, mode, kIdentity);
+        Check(sweep.WorldFromSensor == kIdentity && sweep.BeamCount == 1 && sweep.AzimuthCount == 4 &&
+                  sweep.Hits.size() == simulator.RayCount(),
+              "Unexpected sweep metadata after tracing explicit rays.");
+        Check(sweep.Timings.Trace == sweep.Timings.MeshTrace + sweep.Timings.GaussianTrace, "Unexpected pass timings.");
+        const auto path = fixture.Directory / "public-sweep.rlf";
+        simulator.WriteFrame(path, scene, sweep, 7);
+        Check(std::filesystem::file_size(path) == 128 + sweep.Hits.size() * 18, "Unexpected public sweep file size.");
+    }
+}
+
 void MovedSimulatorScans(const Fixture &fixture)
 {
     raylidar::Simulator source(fixture.MeshPath, fixture.TraceShader);
@@ -332,6 +392,7 @@ struct TestCase
 constexpr std::array kTests = {
     TestCase{"Mesh mode scans the wall", MeshModeScansWall},
     TestCase{"CPU and GPU ray generation agree", CpuAndGpuRayGenerationAgree},
+    TestCase{"Explicit scene scans and traces rays", ExplicitSceneScansAndTracesRays},
     TestCase{"Gaussian mode scans the wall", GaussianModeScansWall},
     TestCase{"Hybrid mode trusts the agreeing wall", HybridModeTrustsAgreeingWall},
     TestCase{"Mesh mode with Gaussians adds trust labels", MeshModeWithGaussiansAddsTrustLabels},
