@@ -13,6 +13,9 @@ struct Camera
     float FarPlane = 1000.0f;
 
     [[nodiscard]]
+    glm::vec3 Forward() const noexcept;
+
+    [[nodiscard]]
     glm::mat4 ViewProjectionMatrix(float aspectRatio) const;
 };
 } // namespace raylidar::viewer

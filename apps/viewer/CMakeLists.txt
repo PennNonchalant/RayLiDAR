@@ -4,6 +4,7 @@ find_package(glm CONFIG REQUIRED)
 add_executable(raylidar_viewer
     main.cpp
     Camera.cpp
+    CameraController.cpp
     Renderer.cpp
     Swapchain.cpp
 )
