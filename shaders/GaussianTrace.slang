@@ -1,4 +1,5 @@
 import common.Gaussian;
+import common.TraceTypes;
 
 [vk::constant_id(0)]
 const uint kHitBatchSize = 16u;
@@ -11,24 +12,6 @@ const bool kPrefixAlphaBound = true;
 
 [vk::constant_id(3)]
 const bool kTMaxBound = true;
-
-struct Ray
-{
-    float3 Origin;
-    float TMin;
-
-    float3 Direction;
-    float TMax;
-};
-
-struct Hit
-{
-    float T;
-    uint Valid;
-    uint InstanceId;
-    uint PrimitiveId;
-    float2 Barycentrics;
-};
 
 struct GaussianTraceParameters
 {
@@ -111,7 +94,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     Hit hit;
     hit.T = ray.TMax;
-    hit.Valid = 0;
+    hit.Source = HitSource.None;
     hit.InstanceId = 0xFFFFFFFFu;
     hit.PrimitiveId = 0xFFFFFFFFu;
     hit.Barycentrics = float2(0.0f, 0.0f);
@@ -230,7 +213,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (accumulatedAlpha >= parameters.AlphaThreshold)
             {
                 hit.T = candidate.T;
-                hit.Valid = 1;
+                hit.Source = HitSource.Gaussian;
                 hits[index] = hit;
                 return;
             }

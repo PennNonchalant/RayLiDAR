@@ -187,8 +187,7 @@ LocalScene LoadLocalScene(const SimulatorConfig &config)
 struct BackendScan
 {
     simulation::ScanResult Result;
-    std::vector<simulation::HitSource> Sources; // one per ray
-    double GenerateMilliseconds = 0.0;          // CPU ray generation, 0 when the GPU generates the rays
+    double GenerateMilliseconds = 0.0; // CPU ray generation, 0 when the GPU generates the rays
 };
 
 class ScanBackend
@@ -256,7 +255,6 @@ class MeshBackend final : public ScanBackend
             scan.GenerateMilliseconds = generated.Milliseconds;
             scan.Result = m_simulator.Scan(m_scene, generated.Rays);
         }
-        scan.Sources = simulation::SourcesFor(scan.Result.Hits, simulation::HitSource::Mesh);
         return scan;
     }
 
@@ -291,7 +289,6 @@ class GaussianBackend final : public ScanBackend
         scan.GenerateMilliseconds = generated.Milliseconds;
         scan.Result =
             simulation::ScanGaussians(m_simulator, m_scene, generated.Rays, m_alphaThreshold, kGaussianRaysPerChunk);
-        scan.Sources = simulation::SourcesFor(scan.Result.Hits, simulation::HitSource::Gaussian);
         return scan;
     }
 
@@ -325,7 +322,6 @@ class HybridBackend final : public ScanBackend
         BackendScan scan;
         scan.GenerateMilliseconds = generated.Milliseconds;
         scan.Result = std::move(hybrid.Result);
-        scan.Sources = std::move(hybrid.Sources);
         return scan;
     }
 
@@ -363,7 +359,7 @@ ScanOutput MakeScanOutput(const simulation::LidarSensor &sensor, const std::arra
                           BackendScan scan)
 {
     auto frame = simulation::MakeLidarFrame(sensor, simulation::VelodynePose{0, worldFromSensor}, scan.Result.Hits,
-                                            scan.Sources, untrustedTriangles);
+                                            untrustedTriangles);
 
     ScanOutput output;
     output.Points.reserve(scan.Result.Points.size());

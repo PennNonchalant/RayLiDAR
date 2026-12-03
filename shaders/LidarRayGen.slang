@@ -1,11 +1,4 @@
-struct Ray
-{
-    float3 Origin;
-    float TMin;
-
-    float3 Direction;
-    float TMax;
-};
+import common.TraceTypes;
 
 struct RayGenParameters
 {

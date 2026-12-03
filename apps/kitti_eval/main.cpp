@@ -391,23 +391,18 @@ void RunEvaluation(const Options &options)
     {
         runSweeps("Mesh only", compare ? "mesh_" : (options.GpuRayGen ? "velodyne_gpu_" : "velodyne_"),
                   [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-                      auto result =
-                          options.GpuRayGen ? meshSimulator->Scan(*meshScene, sensor, sensorToWorld) : traceMesh(rays);
-                      auto sources = sim::SourcesFor(result.Hits, sim::HitSource::Mesh);
-                      return kitti::FrameScan{std::move(result), std::move(sources)};
+                      return options.GpuRayGen ? meshSimulator->Scan(*meshScene, sensor, sensorToWorld)
+                                               : traceMesh(rays);
                   });
     }
     if (compare || options.RunMode == Mode::Gaussian)
     {
         runSweeps("Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_",
                   [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-                      auto result =
-                          options.GpuRayGen
-                              ? sim::ScanGaussians(*gaussianSimulator, *gaussianScene, {sensor, sensorToWorld},
-                                                   options.AlphaThreshold, options.GaussianChunkSize)
-                              : traceGaussian(rays);
-                      auto sources = sim::SourcesFor(result.Hits, sim::HitSource::Gaussian);
-                      return kitti::FrameScan{std::move(result), std::move(sources)};
+                      return options.GpuRayGen
+                                 ? sim::ScanGaussians(*gaussianSimulator, *gaussianScene, {sensor, sensorToWorld},
+                                                      options.AlphaThreshold, options.GaussianChunkSize)
+                                 : traceGaussian(rays);
                   });
     }
     if (hybrid)
@@ -418,7 +413,7 @@ void RunEvaluation(const Options &options)
                               ? hybrid->Scan(*meshScene, *gaussianScene, sensor, sensorToWorld, options.AlphaThreshold)
                               : traceHybrid(rays);
             routedRays += result.RaysSentToGaussian;
-            return kitti::FrameScan{std::move(result.Result), std::move(result.Sources)};
+            return std::move(result.Result);
         });
 
         const auto rayCount = static_cast<double>(poses.size()) * sensor.RayCount();

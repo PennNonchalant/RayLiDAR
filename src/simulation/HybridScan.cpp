@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
+#include <vector>
 
 namespace raylidar::simulation
 {
@@ -72,7 +74,7 @@ HybridScanResult ScanHybrid(LidarSimulator &gaussianSimulator, const rt::Gaussia
     {
         const auto &hit = meshResult.Hits[index];
 
-        if (hit.Valid == 0 || IsUntrusted(hit, untrustedTriangles))
+        if (hit.Source == rt::HitSource::None || IsUntrusted(hit, untrustedTriangles))
         {
             gaussianIndices.push_back(static_cast<std::uint32_t>(index));
         }
@@ -102,22 +104,20 @@ HybridScanResult ScanHybrid(LidarSimulator &gaussianSimulator, const rt::Gaussia
     hits = std::move(meshResult.Hits);
     auto &points = output.Result.Points;
     points.reserve(rayCount);
-    output.Sources.resize(rayCount, HitSource::None);
     auto meshPoint = meshResult.Points.begin();
     auto gaussianPoint = gaussianResult.Points.begin();
     std::size_t gaussianSlot = 0;
 
     for (std::size_t index = 0; index < rayCount; ++index)
     {
-        const bool meshHit = hits[index].Valid != 0;
+        const bool meshHit = hits[index].Source != rt::HitSource::None;
         if (gaussianSlot < gaussianIndices.size() && gaussianIndices[gaussianSlot] == index)
         {
             const auto &hit = gaussianResult.Hits[gaussianSlot++];
-            if (hit.Valid != 0)
+            if (hit.Source != rt::HitSource::None)
             {
                 hits[index] = hit;
                 points.push_back(*gaussianPoint++);
-                output.Sources[index] = HitSource::Gaussian;
                 ++output.GaussianHits;
                 if (meshHit)
                 {
@@ -130,7 +130,6 @@ HybridScanResult ScanHybrid(LidarSimulator &gaussianSimulator, const rt::Gaussia
         if (meshHit)
         {
             points.push_back(*meshPoint++);
-            output.Sources[index] = HitSource::Mesh;
             ++output.MeshHits;
         }
     }

@@ -245,7 +245,9 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
                     std::abs(y) < halfSize && std::abs(z) < halfSize && expectedT <= sensor.Description().RangeMax;
             }
 
-            Check((hit.Valid != 0) == expectHit, "Hit mismatch at ray " + std::to_string(index) + ".");
+            using raylidar::rt::HitSource;
+            const auto expectedSource = expectHit ? HitSource::Mesh : HitSource::None;
+            Check(hit.Source == expectedSource, "Hit source mismatch at ray " + std::to_string(index) + ".");
 
             if (expectHit)
             {

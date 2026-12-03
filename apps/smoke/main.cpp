@@ -122,7 +122,7 @@ void RunMeshRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, const 
     {
         const auto &hit = hits[index];
 
-        if (hit.T != rays[index].TMax || hit.Valid != 0 || hit.InstanceId != invalidId ||
+        if (hit.T != rays[index].TMax || hit.Source != raylidar::rt::HitSource::None || hit.InstanceId != invalidId ||
             hit.PrimitiveId != invalidId || hit.Barycentrics != zeroBarycentrics)
         {
             throw std::runtime_error("Ray query I/O smoke failed at ray " + std::to_string(index) + ".");
@@ -276,13 +276,14 @@ void RunGaussianRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, co
         {.Origin = {32.0f, 0.0f, 0.0f}, .TMax = 100.0f},
         {.Origin = {32.0f, 0.0f, 0.0f}, .TMax = 64.0f},
     }};
+    using raylidar::rt::HitSource;
     constexpr std::array<raylidar::rt::Hit, rays.size()> expectedHits{{
-        {tMax, 0},
-        {2.0f, 1},
-        {4.0f, 1},
-        {2.0f, 1},
-        {69.0f, 1},
-        {64.0f, 0},
+        {tMax, HitSource::None},
+        {2.0f, HitSource::Gaussian},
+        {4.0f, HitSource::Gaussian},
+        {2.0f, HitSource::Gaussian},
+        {69.0f, HitSource::Gaussian},
+        {64.0f, HitSource::None},
     }};
 
     raylidar::rt::GaussianScene scene(
@@ -323,12 +324,14 @@ void RunGaussianRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, co
         const auto &hit = hits[index];
         const auto &expectedHit = expectedHits[index];
         const bool distanceMatches = std::abs(hit.T - expectedHit.T) <= distanceTolerance;
-        if (hit.Valid != expectedHit.Valid || !distanceMatches)
+        if (hit.Source != expectedHit.Source || !distanceMatches)
         {
             throw std::runtime_error("Gaussian ray query smoke failed for K=" + std::to_string(options.HitBatchSize) +
-                                     " at ray " + std::to_string(index) + ". Expected Valid=" +
-                                     std::to_string(expectedHit.Valid) + ", T=" + std::to_string(expectedHit.T) +
-                                     ", got Valid=" + std::to_string(hit.Valid) + ", T=" + std::to_string(hit.T) + ".");
+                                     " at ray " + std::to_string(index) + ". Expected Source=" +
+                                     std::to_string(static_cast<std::uint32_t>(expectedHit.Source)) +
+                                     ", T=" + std::to_string(expectedHit.T) +
+                                     ", got Source=" + std::to_string(static_cast<std::uint32_t>(hit.Source)) +
+                                     ", T=" + std::to_string(hit.T) + ".");
         }
     }
 

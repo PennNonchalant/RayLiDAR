@@ -3,21 +3,16 @@
 #include "simulation/HybridScan.h"
 #include "simulation/KittiBundle.h"
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <span>
 #include <string_view>
-#include <vector>
 
 namespace raylidar::kitti
 {
-struct FrameScan
-{
-    simulation::ScanResult Result;
-    std::vector<simulation::HitSource> Sources;
-};
-
-using TraceFrame = std::function<FrameScan(const simulation::Transform &, std::span<const rt::Ray>)>;
+using TraceFrame = std::function<simulation::ScanResult(const simulation::Transform &, std::span<const rt::Ray>)>;
 
 void EvaluateGtRays(const simulation::GtRays &gt, const simulation::ScanResult &result, std::string_view sceneName,
                     const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory);

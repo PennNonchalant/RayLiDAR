@@ -1,13 +1,11 @@
 #pragma once
 
-#include "LidarFrame.h"
 #include "LidarSimulator.h"
 #include "rt/TraceTypes.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <vector>
 
 namespace raylidar::rt
 {
@@ -21,8 +19,6 @@ struct HybridScanResult
 {
     // Hits, points and timings combined over both passes, in input ray order.
     ScanResult Result;
-
-    std::vector<HitSource> Sources;
 
     std::size_t MeshHits = 0;
     std::size_t GaussianHits = 0;

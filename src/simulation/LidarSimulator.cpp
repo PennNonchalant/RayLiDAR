@@ -46,7 +46,7 @@ template <typename GetRay> void BuildPoints(ScanResult &result, const GetRay &ge
     for (std::size_t index = 0; index < result.Hits.size(); ++index)
     {
         const auto &hit = result.Hits[index];
-        if (hit.Valid == 0)
+        if (hit.Source == rt::HitSource::None)
         {
             continue;
         }
