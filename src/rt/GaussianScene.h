@@ -1,9 +1,9 @@
 #pragma once
 
 #include "ASBuilder.h"
+#include "TraceTypes.h"
 #include "vulkan/DescriptorBindings.h"
 
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -14,16 +14,6 @@
 namespace raylidar::rt
 {
 class GaussianMorton;
-
-struct Gaussian
-{
-    std::array<float, 3> Center{};
-    float Opacity = 1.0f;
-    std::array<float, 3> AxisU{1.0f, 0.0f, 0.0f};
-    float SigmaU = 1.0f;
-    std::array<float, 3> AxisV{0.0f, 1.0f, 0.0f};
-    float SigmaV = 1.0f;
-};
 
 inline constexpr std::uint32_t kDefaultGaussianBlasGroupSizeLog2 = 0;
 inline constexpr char kGaussianProxyShader[] = "GaussianProxy.spv";

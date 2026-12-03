@@ -47,4 +47,15 @@ std::vector<std::array<float, 3>> ToLocalFloat(std::span<const std::array<double
 
     return local;
 }
+
+void ShiftGaussians(std::span<rt::Gaussian> gaussians, const std::array<double, 3> &origin)
+{
+    for (auto &gaussian : gaussians)
+    {
+        for (std::size_t axis = 0; axis < gaussian.Center.size(); ++axis)
+        {
+            gaussian.Center[axis] = static_cast<float>(gaussian.Center[axis] - origin[axis]);
+        }
+    }
+}
 } // namespace raylidar::simulation
