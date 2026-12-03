@@ -7,7 +7,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <span>
 #include <vector>
 
@@ -23,7 +22,6 @@ struct ScanTimings
     double CopyHits = 0.0;
     double SubmitWait = 0.0;
     double Readback = 0.0;
-    double Routing = 0.0;
     double Total = 0.0;
 
     ScanTimings &operator+=(const ScanTimings &other);
@@ -39,17 +37,13 @@ struct ScanResult
 class LidarScanReadback
 {
   public:
-    LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator);
-
-    void EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor);
+    LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator, const LidarSensor &sensor);
 
     [[nodiscard]]
-    ScanResult Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays, float alphaThreshold = 0.0f,
-                    std::size_t raysPerDispatch = 0);
+    ScanResult Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays);
 
     [[nodiscard]]
-    ScanResult Scan(const ScanScene &scene, ScanMode mode, const SensorRays &rays, float alphaThreshold = 0.0f,
-                    std::size_t raysPerDispatch = 0);
+    ScanResult Scan(const ScanScene &scene, ScanMode mode, const Transform &localFromSensor);
 
   private:
     template <typename RecordScan> ScanResult ScanRays(ScanMode mode, const RecordScan &recordScan);
@@ -58,6 +52,7 @@ class LidarScanReadback
     ScanResult ReadScanResult(std::uint32_t rayCount, ScanMode mode) const;
 
     LidarSimulator &m_simulator;
+    const LidarSensor &m_sensor;
     double m_timestampPeriod = 0.0;
     vulkan::Buffer m_rayBuffer;
     vulkan::Buffer m_readbackBuffer;

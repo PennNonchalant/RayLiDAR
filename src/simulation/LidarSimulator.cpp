@@ -18,35 +18,33 @@ void WriteTimestamp(const vk::raii::CommandBuffer &commands, vk::QueryPool times
 }
 } // namespace
 
-LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const LidarTraceShaders &shaders,
-                               std::uint32_t maxRayCount, rt::GaussianTraceOptions gaussianOptions)
-    : m_context(context), m_maxRayCount(maxRayCount),
-      m_hitBuffer(context, {maxRayCount * sizeof(rt::Hit),
+LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const LidarSensor &sensor,
+                               const LidarScanDescription &description)
+    : m_sensor(sensor), m_maxRayCount(description.MaxRayCount),
+      m_gaussianRaysPerDispatch(description.GaussianRaysPerDispatch), m_alphaThreshold(description.AlphaThreshold),
+      m_hitBuffer(context, {m_maxRayCount * sizeof(rt::Hit),
                             vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc})
 {
-    if (!shaders.Mesh.empty())
+    if (!description.MeshShader.empty())
     {
-        m_meshTracer.emplace(context, vulkan::Shader(context, shaders.Mesh));
+        m_meshTracer.emplace(context, vulkan::Shader(context, description.MeshShader));
     }
-    if (!shaders.Gaussian.empty())
+    if (!description.GaussianShader.empty())
     {
-        m_gaussianTracer.emplace(context, vulkan::Shader(context, shaders.Gaussian), rt::RayQueryMode::Gaussian,
-                                 gaussianOptions);
+        m_gaussianTracer.emplace(context, vulkan::Shader(context, description.GaussianShader),
+                                 rt::RayQueryMode::Gaussian, description.GaussianOptions);
     }
-}
-
-void LidarSimulator::EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor,
-                                            const vulkan::Buffer *rayIndices)
-{
-    m_deviceRayBuffer.emplace(
-        m_context, vulkan::BufferDescription{m_maxRayCount * sizeof(rt::Ray), vk::BufferUsageFlagBits::eStorageBuffer});
-    m_rayGenerator.emplace(m_context, rayGenShaderPath, sensor);
-    m_rayGenerator->SetBuffers(*m_deviceRayBuffer, rayIndices ? *rayIndices : *m_deviceRayBuffer);
+    if (!description.RayGenShader.empty())
+    {
+        m_deviceRayBuffer.emplace(context, vulkan::BufferDescription{sensor.RayCount() * sizeof(rt::Ray),
+                                                                     vk::BufferUsageFlagBits::eStorageBuffer});
+        m_rayGenerator.emplace(context, description.RayGenShader, sensor);
+        m_rayGenerator->SetBuffer(*m_deviceRayBuffer);
+    }
 }
 
 GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                                        const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                                        std::size_t raysPerDispatch, vk::QueryPool timestamps)
+                                        const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenEnd);
     if (mode != ScanMode::Gaussian)
@@ -70,33 +68,29 @@ GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands,
         const rt::GaussianTraceParameters parameters{.RayCount = rayCount,
                                                      .GaussianIndexStride = gaussians.GaussianIndexStride(),
                                                      .SigmaCutoff = gaussians.SigmaCutoff(),
-                                                     .AlphaThreshold = alphaThreshold,
+                                                     .AlphaThreshold = m_alphaThreshold,
                                                      .MeshMissesOnly = mode == ScanMode::Hybrid};
-        m_gaussianTracer->RecordTrace(commands, parameters, raysPerDispatch);
+        m_gaussianTracer->RecordTrace(commands, parameters, m_gaussianRaysPerDispatch);
     }
     WriteTimestamp(commands, timestamps, ScanTimestamp::GaussianTraceEnd);
     return {rays.Handle(), m_hitBuffer.Handle(), rayCount};
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                                       const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                                       std::size_t raysPerDispatch, vk::QueryPool timestamps)
+                                       const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenBegin);
-    return RecordTrace(commands, scene, mode, rays, rayCount, alphaThreshold, raysPerDispatch, timestamps);
+    return RecordTrace(commands, scene, mode, rays, rayCount, timestamps);
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                                       const SensorRays &rays, float alphaThreshold, std::size_t raysPerDispatch,
-                                       vk::QueryPool timestamps)
+                                       const Transform &localFromSensor, vk::QueryPool timestamps)
 {
-    const auto rayCount = static_cast<std::uint32_t>(rays.Count());
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenBegin);
-    m_rayGenerator->Record(commands, rays.Sensor.Description(), rays.SensorToWorld, 0, rayCount, !rays.Indices.empty());
+    m_rayGenerator->Record(commands, localFromSensor);
     vulkan::RecordMemoryBarrier(commands, vk::PipelineStageFlagBits2::eComputeShader,
                                 vk::AccessFlagBits2::eShaderStorageWrite, vk::PipelineStageFlagBits2::eComputeShader,
                                 vk::AccessFlagBits2::eShaderStorageRead);
-    return RecordTrace(commands, scene, mode, *m_deviceRayBuffer, rayCount, alphaThreshold, raysPerDispatch,
-                       timestamps);
+    return RecordTrace(commands, scene, mode, *m_deviceRayBuffer, m_sensor.RayCount(), timestamps);
 }
 } // namespace raylidar::simulation

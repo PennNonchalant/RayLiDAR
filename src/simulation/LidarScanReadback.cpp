@@ -51,13 +51,14 @@ ScanTimings &ScanTimings::operator+=(const ScanTimings &other)
     CopyHits += other.CopyHits;
     SubmitWait += other.SubmitWait;
     Readback += other.Readback;
-    Routing += other.Routing;
     Total += other.Total;
     return *this;
 }
 
-LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator)
-    : m_simulator(simulator), m_timestampPeriod(context.PhysicalDeviceProperties().limits.timestampPeriod),
+LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator,
+                                     const LidarSensor &sensor)
+    : m_simulator(simulator), m_sensor(sensor),
+      m_timestampPeriod(context.PhysicalDeviceProperties().limits.timestampPeriod),
       m_rayBuffer(context, {simulator.RayCapacity() * sizeof(rt::Ray), vk::BufferUsageFlagBits::eStorageBuffer,
                             vulkan::BufferMemoryUsage::Upload}),
       m_readbackBuffer(context, {simulator.RayCapacity() * sizeof(rt::Hit), vk::BufferUsageFlagBits::eTransferDst,
@@ -65,11 +66,6 @@ LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, Lidar
       m_timestampPool(context.Device(), vk::QueryPoolCreateInfo({}, vk::QueryType::eTimestamp, kTimestampCount)),
       m_commands(context)
 {
-}
-
-void LidarScanReadback::EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor)
-{
-    m_simulator.EnableGpuRayGeneration(rayGenShaderPath, sensor, &m_rayBuffer);
 }
 
 template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(ScanMode mode, const RecordScan &recordScan)
@@ -129,8 +125,7 @@ ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mo
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays,
-                                   float alphaThreshold, std::size_t raysPerDispatch)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays)
 {
     if (rays.empty())
     {
@@ -144,35 +139,23 @@ ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::s
 
     auto result = ScanRays(mode, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
         return m_simulator.RecordScan(commands, scene, mode, m_rayBuffer, static_cast<std::uint32_t>(rays.size()),
-                                      alphaThreshold, raysPerDispatch, timestamps);
+                                      timestamps);
     });
     result.Timings.Upload = upload;
+    result.Timings.RayGen = 0.0;
     BuildPoints(result, [rays](std::size_t index) -> const rt::Ray & { return rays[index]; });
     result.Timings.Total = MillisecondsSince(scanStart);
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, const SensorRays &rays, float alphaThreshold,
-                                   std::size_t raysPerDispatch)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, const Transform &localFromSensor)
 {
     const auto scanStart = Clock::now();
-    const bool useRayIndices = !rays.Indices.empty();
-    double upload = 0.0;
-    if (useRayIndices)
-    {
-        const auto uploadStart = Clock::now();
-        m_rayBuffer.Write(std::as_bytes(rays.Indices));
-        upload = MillisecondsSince(uploadStart);
-    }
 
     auto result = ScanRays(mode, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
-        return m_simulator.RecordScan(commands, scene, mode, rays, alphaThreshold, raysPerDispatch, timestamps);
+        return m_simulator.RecordScan(commands, scene, mode, localFromSensor, timestamps);
     });
-    result.Timings.Upload = upload;
-    BuildPoints(result, [&](std::size_t index) {
-        const auto rayIndex = useRayIndices ? rays.Indices[index] : index;
-        return rays.Sensor.GenerateRay(rayIndex, rays.SensorToWorld);
-    });
+    BuildPoints(result, [&](std::size_t index) { return m_sensor.GenerateRay(index, localFromSensor); });
     result.Timings.Total = MillisecondsSince(scanStart);
     return result;
 }

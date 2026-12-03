@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace raylidar::viewer
 {
@@ -120,17 +121,39 @@ void RunViewer(const std::filesystem::path &sceneFile)
 
     const vulkan::VulkanContext context(description);
     const auto shaderDirectory = ViewerShaderDirectory();
-    auto scene = Scene::Load(context, sceneFile, shaderDirectory);
-    auto camera = scene.InitialCamera();
+    auto scene = std::make_unique<Scene>(Scene::Load(context, sceneFile, shaderDirectory));
+    auto camera = scene->InitialCamera();
     CameraController cameraController;
-    Renderer renderer(context, shaderDirectory, scene);
-    const bool hasGaussians = scene.ScanGeometry().Gaussians() != nullptr;
+    Renderer renderer(context, shaderDirectory);
     constexpr std::array scanModeNames{"Mesh", "Gaussian", "Hybrid"};
+    constexpr double scanIntervalSeconds = 0.1;
     auto scanMode = ScanMode::Mesh;
     double previousTime = glfwGetTime();
+    double nextScanTime = 0.0;
+    bool timedScan = false;
     bool scanKeyDown = false;
-    std::puts(hasGaussians ? "Press 1 for Mesh, 2 for Gaussian, 3 for Hybrid, and R to scan."
-                           : "Press R to scan the mesh.");
+    bool timerKeyDown = false;
+    bool reloadKeyDown = false;
+    const auto keyPressed = [&window](int key, bool &wasDown) {
+        const bool isDown = glfwGetKey(window.get(), key) == GLFW_PRESS;
+        const bool pressed = isDown && !wasDown;
+        wasDown = isDown;
+        return pressed;
+    };
+    const auto loadScene = [&]() -> std::unique_ptr<Scene> {
+        try
+        {
+            return std::make_unique<Scene>(Scene::Load(context, sceneFile, shaderDirectory));
+        }
+        catch (const std::exception &error)
+        {
+            std::fprintf(stderr, "Could not reload scene: %s\n", error.what());
+            return {};
+        }
+    };
+    std::puts("Press R to scan, T to toggle timed scans, and F5 to reload. "
+              "Press 1 for Mesh, 2 for Gaussian, or 3 for Hybrid when available.");
+    std::fflush(stdout);
     while (!glfwWindowShouldClose(window.get()))
     {
         const double now = glfwGetTime();
@@ -148,7 +171,21 @@ void RunViewer(const std::filesystem::path &sceneFile)
             continue;
         }
 
-        UpdateLidar(*window, deltaSeconds, scene.Sensor());
+        if (keyPressed(GLFW_KEY_F5, reloadKeyDown))
+        {
+            if (auto nextScene = loadScene())
+            {
+                renderer.ResetScans();
+                scene = std::move(nextScene);
+                camera = scene->InitialCamera();
+                scanMode = ScanMode::Mesh;
+                std::puts("Scene reloaded.");
+                std::fflush(stdout);
+            }
+        }
+
+        UpdateLidar(*window, deltaSeconds, scene->Sensor());
+        const bool hasGaussians = scene->ScanGeometry().Gaussians() != nullptr;
         if (glfwGetKey(window.get(), GLFW_KEY_1) == GLFW_PRESS)
         {
             scanMode = ScanMode::Mesh;
@@ -161,13 +198,25 @@ void RunViewer(const std::filesystem::path &sceneFile)
         {
             scanMode = ScanMode::Hybrid;
         }
-        const bool scanKeyPressed = glfwGetKey(window.get(), GLFW_KEY_R) == GLFW_PRESS;
-        if (scanKeyPressed && !scanKeyDown)
+        if (keyPressed(GLFW_KEY_T, timerKeyDown))
         {
-            renderer.RequestScan(scanMode, scene.LocalFromSensor());
+            timedScan = !timedScan;
+            nextScanTime = now;
+            std::puts(timedScan ? "Timed scans enabled." : "Timed scans disabled.");
+            std::fflush(stdout);
         }
-        scanKeyDown = scanKeyPressed;
-        if (renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene))
+        const bool scanDue = timedScan && now >= nextScanTime;
+        if (keyPressed(GLFW_KEY_R, scanKeyDown) || scanDue)
+        {
+            renderer.RequestScan(scanMode, scene->LocalFromSensor());
+        }
+        const bool scanned =
+            renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, *scene);
+        if (scanned && scanDue)
+        {
+            nextScanTime = now + scanIntervalSeconds;
+        }
+        if (scanned)
         {
             const auto &scan = *renderer.LatestScan();
             std::printf("%s scan submitted (%u x %u, %u rays).\n", scanModeNames[static_cast<std::size_t>(scan.Mode)],

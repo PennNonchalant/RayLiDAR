@@ -22,15 +22,12 @@ struct TriangleTrustSettings
 
 struct TriangleTrustResult
 {
-    // One entry per triangle, 1 = untrusted. Pass this to HybridScanner::Scan.
     std::vector<std::uint8_t> Untrusted;
     std::size_t UntrustedCount = 0;
     std::size_t NoNearbySplatCount = 0;
 };
 
 // Ground-truth-free check of the mesh against the 2D Gaussians reconstructed from the same images.
-// Where both reconstructions agree on the surface, the mesh is kept. Where they disagree, the triangle is flagged so
-// that rays hitting it are re-traced against the Gaussians. Positions and Gaussians must use the same local origin.
 [[nodiscard]]
 TriangleTrustResult FindUntrustedTriangles(std::span<const std::array<float, 3>> positions,
                                            std::span<const std::uint32_t> indices,

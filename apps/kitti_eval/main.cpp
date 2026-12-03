@@ -321,14 +321,16 @@ void RunEvaluation(const Options &options)
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto capacity = static_cast<std::uint32_t>(std::max<std::size_t>(gt.Rays.size(), sensor.RayCount()));
     const auto &firstShader = useMesh ? options.MeshShader : options.GaussianShader;
-    const auto rayGenShader = firstShader.parent_path() / "LidarRayGen.spv";
-    sim::LidarSimulator recorder(context, {.Mesh = options.MeshShader, .Gaussian = options.GaussianShader}, capacity,
-                                 options.GaussianOptions);
-    sim::LidarScanReadback simulator(context, recorder);
-    if (options.GpuRayGen)
-    {
-        simulator.EnableGpuRayGeneration(rayGenShader, sensor);
-    }
+    sim::LidarSimulator recorder(
+        context, sensor,
+        {.MeshShader = options.MeshShader,
+         .GaussianShader = options.GaussianShader,
+         .RayGenShader = options.GpuRayGen ? firstShader.parent_path() / "LidarRayGen.spv" : fs::path{},
+         .GaussianOptions = options.GaussianOptions,
+         .MaxRayCount = capacity,
+         .GaussianRaysPerDispatch = options.GaussianChunkSize,
+         .AlphaThreshold = options.AlphaThreshold});
+    sim::LidarScanReadback simulator(context, recorder, sensor);
     if (useGaussian)
     {
         PrintGaussianConfiguration(*scene.Gaussians(), options, gpuMorton);
@@ -343,7 +345,7 @@ void RunEvaluation(const Options &options)
     }
 
     const auto trace = [&](sim::ScanMode mode, std::span<const rt::Ray> rays) {
-        return simulator.Scan(scene, mode, rays, options.AlphaThreshold, options.GaussianChunkSize);
+        return simulator.Scan(scene, mode, rays);
     };
 
     if (compare)
@@ -368,9 +370,7 @@ void RunEvaluation(const Options &options)
     const auto runSweeps = [&](sim::ScanMode mode, std::string_view label, std::string_view prefix) {
         std::size_t routedRays = 0;
         const auto traceSweep = [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-            auto result = options.GpuRayGen ? simulator.Scan(scene, mode, {sensor, sensorToWorld},
-                                                             options.AlphaThreshold, options.GaussianChunkSize)
-                                            : trace(mode, rays);
+            auto result = options.GpuRayGen ? simulator.Scan(scene, mode, sensorToWorld) : trace(mode, rays);
             if (mode == sim::ScanMode::Hybrid)
             {
                 const auto meshHits = std::ranges::count(result.Hits, rt::HitSource::Mesh, &rt::Hit::Source);

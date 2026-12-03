@@ -8,9 +8,7 @@ struct RayGenParameters
 
     float RangeMin;
     float RangeMax;
-    uint FirstRay;
     uint RayCount;
-    uint UseRayIndices;
 };
 
 struct LocalDirection
@@ -24,9 +22,6 @@ struct LocalDirection
 RWStructuredBuffer<Ray> rays;
 
 [[vk::binding(1, 0)]]
-StructuredBuffer<uint> rayIndices;
-
-[[vk::binding(2, 0)]]
 StructuredBuffer<LocalDirection> localDirections;
 
 [[vk::push_constant]]
@@ -41,12 +36,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    uint index = parameters.FirstRay + id.x;
-    if (parameters.UseRayIndices != 0u)
-    {
-        index = rayIndices[id.x];
-    }
-    LocalDirection local = localDirections[index];
+    LocalDirection local = localDirections[id.x];
     precise float3 world = float3(
         parameters.Row0.x * local.X + parameters.Row0.y * local.Y + parameters.Row0.z * local.Z,
         parameters.Row1.x * local.X + parameters.Row1.y * local.Y + parameters.Row1.z * local.Z,

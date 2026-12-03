@@ -86,20 +86,19 @@ Renderer::DepthAttachment::~DepthAttachment() noexcept
     vmaDestroyImage(Allocator, Image, Allocation);
 }
 
-Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory,
-                   const Scene &scene)
+Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory)
     : m_context(context), m_vertexShader(context, shaderDirectory / "viewer" / "MeshVertex.spv"),
       m_fragmentShader(context, shaderDirectory / "viewer" / "MeshFragment.spv"),
       m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors),
       m_scanSensor(simulation::LidarSensorDescription{}),
-      m_simulator(context,
-                  {.Mesh = shaderDirectory / "LidarTrace.spv",
-                   .Gaussian = scene.ScanGeometry().Gaussians() ? shaderDirectory / "GaussianTrace.spv"
-                                                                : std::filesystem::path{}},
-                  m_scanSensor.RayCount()),
+      m_simulator(context, m_scanSensor,
+                  {.MeshShader = shaderDirectory / "LidarTrace.spv",
+                   .GaussianShader = shaderDirectory / "GaussianTrace.spv",
+                   .RayGenShader = shaderDirectory / "LidarRayGen.spv",
+                   .MaxRayCount = m_scanSensor.RayCount(),
+                   .AlphaThreshold = kGaussianAlphaThreshold}),
       m_depthFormat(SelectDepthFormat(context))
 {
-    m_simulator.EnableGpuRayGeneration(shaderDirectory / "LidarRayGen.spv", m_scanSensor);
     const auto &device = context.Device();
     m_commandPool = vk::raii::CommandPool(device, vk::CommandPoolCreateInfo({}, context.ComputeQueueFamilyIndex()));
     auto commandBuffers = device.allocateCommandBuffers({*m_commandPool, vk::CommandBufferLevel::ePrimary, 1});
@@ -130,6 +129,13 @@ Renderer::~Renderer() noexcept
 void Renderer::RequestScan(ScanMode mode, const simulation::Transform &localFromSensor)
 {
     m_scanRequest = ScanRequest{mode, localFromSensor};
+}
+
+void Renderer::ResetScans()
+{
+    WaitForFrame();
+    m_scanRequest.reset();
+    m_latestScan.reset();
 }
 
 bool Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene)
@@ -213,8 +219,7 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     {
         const auto &request = *m_scanRequest;
         const auto &geometry = scene.ScanGeometry();
-        const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode,
-                                                   {m_scanSensor, request.LocalFromSensor}, kGaussianAlphaThreshold);
+        const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode, request.LocalFromSensor);
         const auto &sensor = m_scanSensor.Description();
         scan.emplace(ScanFrame{result, request.Mode, sensor.BeamCount, sensor.AzimuthCount, request.LocalFromSensor});
         vulkan::RecordMemoryBarrier(

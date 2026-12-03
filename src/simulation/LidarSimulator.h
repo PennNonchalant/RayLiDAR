@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
-#include <span>
 
 namespace raylidar::simulation
 {
@@ -34,10 +33,15 @@ enum class ScanTimestamp : std::uint32_t
     Count
 };
 
-struct LidarTraceShaders
+struct LidarScanDescription
 {
-    std::filesystem::path Mesh{};
-    std::filesystem::path Gaussian{};
+    std::filesystem::path MeshShader{};
+    std::filesystem::path GaussianShader{};
+    std::filesystem::path RayGenShader{};
+    rt::GaussianTraceOptions GaussianOptions{};
+    std::uint32_t MaxRayCount = 0;
+    std::size_t GaussianRaysPerDispatch = 0;
+    float AlphaThreshold = 0.0f;
 };
 
 struct GpuScanView
@@ -47,24 +51,11 @@ struct GpuScanView
     std::uint32_t RayCount = 0;
 };
 
-struct SensorRays
-{
-    const LidarSensor &Sensor;
-    const Transform &SensorToWorld;
-    std::span<const std::uint32_t> Indices{};
-
-    [[nodiscard]]
-    std::size_t Count() const
-    {
-        return Indices.empty() ? Sensor.RayCount() : Indices.size();
-    }
-};
-
 class LidarSimulator
 {
   public:
-    LidarSimulator(const vulkan::VulkanContext &context, const LidarTraceShaders &shaders, std::uint32_t maxRayCount,
-                   rt::GaussianTraceOptions gaussianOptions = {});
+    LidarSimulator(const vulkan::VulkanContext &context, const LidarSensor &sensor,
+                   const LidarScanDescription &description);
 
     LidarSimulator(const LidarSimulator &) = delete;
     LidarSimulator &operator=(const LidarSimulator &) = delete;
@@ -80,26 +71,22 @@ class LidarSimulator
         return m_maxRayCount;
     }
 
-    void EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor,
-                                const vulkan::Buffer *rayIndices = nullptr);
+    [[nodiscard]]
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                           const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps = {});
 
     [[nodiscard]]
     GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                           const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold = 0.0f,
-                           std::size_t raysPerDispatch = 0, vk::QueryPool timestamps = {});
-
-    [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                           const SensorRays &rays, float alphaThreshold = 0.0f, std::size_t raysPerDispatch = 0,
-                           vk::QueryPool timestamps = {});
+                           const Transform &localFromSensor, vk::QueryPool timestamps = {});
 
   private:
     GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
-                            const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                            std::size_t raysPerDispatch, vk::QueryPool timestamps);
+                            const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps);
 
-    const vulkan::VulkanContext &m_context;
+    const LidarSensor &m_sensor;
     std::uint32_t m_maxRayCount = 0;
+    std::size_t m_gaussianRaysPerDispatch = 0;
+    float m_alphaThreshold = 0.0f;
 
     std::optional<rt::RayQueryTracer> m_meshTracer;
     std::optional<rt::RayQueryTracer> m_gaussianTracer;

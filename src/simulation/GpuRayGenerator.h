@@ -8,7 +8,6 @@
 
 #include <vulkan/vulkan_raii.hpp>
 
-#include <cstdint>
 #include <filesystem>
 
 namespace raylidar::vulkan
@@ -33,19 +32,16 @@ class GpuRayGenerator
 
     ~GpuRayGenerator() = default;
 
-    void SetBuffers(const vulkan::Buffer &rays, const vulkan::Buffer &rayIndices);
+    void SetBuffer(const vulkan::Buffer &rays);
 
     // Records the dispatch only; the caller adds a barrier before anything reads the rays.
-    void Record(const vk::raii::CommandBuffer &commandBuffer, const LidarSensorDescription &sensor,
-                const Transform &sensorToWorld, std::uint32_t firstRay, std::uint32_t rayCount,
-                bool useRayIndices = false) const;
+    void Record(const vk::raii::CommandBuffer &commandBuffer, const Transform &sensorToWorld) const;
 
   private:
+    const LidarSensor &m_sensor;
     vulkan::Shader m_shader;
     vulkan::ComputePipeline m_pipeline;
     vulkan::Buffer m_localDirections;
     vulkan::DescriptorBindings m_bindings;
-
-    std::uint32_t m_rayCapacity = 0;
 };
 } // namespace raylidar::simulation

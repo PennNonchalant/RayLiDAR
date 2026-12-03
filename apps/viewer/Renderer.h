@@ -30,12 +30,13 @@ struct ScanFrame
 class Renderer
 {
   public:
-    Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory, const Scene &scene);
+    Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory);
     ~Renderer() noexcept;
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
     void RequestScan(ScanMode mode, const simulation::Transform &localFromSensor);
+    void ResetScans();
 
     [[nodiscard]]
     const std::optional<ScanFrame> &LatestScan() const noexcept
