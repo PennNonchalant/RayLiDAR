@@ -1,4 +1,5 @@
 #include <raylidar/Simulator.h>
+#include <raylidar/Vulkan.h>
 
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
@@ -11,9 +12,10 @@
 #include "simulation/ScanScene.h"
 #include "simulation/SceneCoordinates.h"
 #include "simulation/TriangleTrust.h"
-#include "vulkan/VulkanContext.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <span>
 #include <stdexcept>
@@ -30,15 +32,6 @@ double MillisecondsSince(Clock::time_point start)
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-template <typename A, typename B> constexpr bool SameValue(A a, B b)
-{
-    return static_cast<int>(a) == static_cast<int>(b);
-}
-
-static_assert(SameValue(SceneMode::Mesh, simulation::ScanMode::Mesh) &&
-              SameValue(SceneMode::Gaussian, simulation::ScanMode::Gaussian) &&
-              SameValue(SceneMode::Hybrid, simulation::ScanMode::Hybrid));
-
 simulation::LidarSensorDescription ToSensorDescription(const SensorConfig &config)
 {
     simulation::LidarSensorDescription description;
@@ -49,6 +42,16 @@ simulation::LidarSensorDescription ToSensorDescription(const SensorConfig &confi
     description.RangeMin = config.RangeMin;
     description.RangeMax = config.RangeMax;
     return description;
+}
+
+float MeshRadius(std::span<const std::array<float, 3>> positions)
+{
+    float radiusSquared = 0.0f;
+    for (const auto &[x, y, z] : positions)
+    {
+        radiusSquared = std::max(radiusSquared, x * x + y * y + z * z);
+    }
+    return std::sqrt(radiusSquared);
 }
 
 } // namespace
@@ -70,6 +73,8 @@ struct ScanScene::Impl
     simulation::ScanScene Geometry;
     SceneInfo Info;
     std::vector<std::uint8_t> UntrustedTriangles;
+    std::vector<std::array<std::uint8_t, 3>> VertexColors;
+    float Radius = 0.0f;
 };
 
 ScanScene::ScanScene(std::unique_ptr<Impl> impl) : m_impl(std::move(impl))
@@ -90,11 +95,20 @@ std::span<const std::uint8_t> ScanScene::UntrustedTriangles() const noexcept
     return m_impl->UntrustedTriangles;
 }
 
+MeshGeometryView ScanScene::MeshGeometry() const
+{
+    const auto geometry = m_impl->Geometry.Mesh()->Geometry(0);
+    return {geometry.VertexBuffer.Handle(), geometry.IndexBuffer.Handle(), geometry.VertexOffset, geometry.IndexOffset,
+            geometry.VertexCount,           geometry.IndexCount,           m_impl->VertexColors,  m_impl->Radius};
+}
+
 struct Simulator::Impl
 {
-    explicit Impl(const ScanConfig &config)
+    Impl(const ScanConfig &config, std::unique_ptr<vulkan::VulkanContext> ownedContext,
+         const vulkan::VulkanContext *borrowedContext)
         : GpuRayGeneration(config.PreferGpuRayGeneration && std::filesystem::is_regular_file(config.RayGenShader)),
           TracesGaussians(!config.GaussianShader.empty()), Sensor(ToSensorDescription(config.Sensor)),
+          OwnedContext(std::move(ownedContext)), Context(borrowedContext ? *borrowedContext : *OwnedContext),
           Recorder(Context, Sensor,
                    {.MeshShader = config.MeshShader,
                     .GaussianShader = config.GaussianShader,
@@ -103,20 +117,36 @@ struct Simulator::Impl
                                         config.TMaxBound},
                     .MaxRayCount = Sensor.RayCount(),
                     .GaussianRaysPerDispatch = config.GaussianRaysPerDispatch,
-                    .AlphaThreshold = config.AlphaThreshold}),
-          Readback(Context, Recorder, Sensor)
+                    .AlphaThreshold = config.AlphaThreshold})
     {
+    }
+
+    simulation::LidarScanReadback &CpuReadback()
+    {
+        if (!Readback)
+        {
+            Readback.emplace(Context, Recorder, Sensor);
+        }
+        return *Readback;
     }
 
     bool GpuRayGeneration;
     bool TracesGaussians;
     simulation::LidarSensor Sensor;
-    vulkan::VulkanContext Context;
+    std::unique_ptr<vulkan::VulkanContext> OwnedContext;
+    const vulkan::VulkanContext &Context;
     simulation::LidarSimulator Recorder;
-    simulation::LidarScanReadback Readback;
+    std::optional<simulation::LidarScanReadback> Readback;
 };
 
-Simulator::Simulator(const ScanConfig &config) : m_impl(std::make_unique<Impl>(config))
+Simulator::Simulator(const ScanConfig &config)
+    : m_impl(std::make_unique<Impl>(config, std::make_unique<vulkan::VulkanContext>(), nullptr))
+{
+    m_impl->CpuReadback();
+}
+
+Simulator::Simulator(const vulkan::VulkanContext &context, const ScanConfig &config)
+    : m_impl(std::make_unique<Impl>(config, nullptr, &context))
 {
 }
 
@@ -127,7 +157,7 @@ Simulator &Simulator::operator=(Simulator &&) noexcept = default;
 ScanScene Simulator::LoadScene(const SceneDescription &description)
 {
     const auto start = Clock::now();
-    const auto mesh =
+    auto mesh =
         description.MeshPath.empty() ? simulation::MeshData{} : simulation::PlyIO::LoadMesh(description.MeshPath);
     auto gaussians = description.GaussianPath.empty()
                          ? simulation::GaussianData{}
@@ -157,7 +187,7 @@ ScanScene Simulator::LoadScene(const SceneDescription &description)
         .LoadMilliseconds = MillisecondsSince(start),
     };
     simulation::TriangleTrustResult trust;
-    if (!mesh.Indices.empty() && !gaussians.Splats.empty())
+    if (description.ComputeTriangleTrust && !mesh.Indices.empty() && !gaussians.Splats.empty())
     {
         const auto trustStart = Clock::now();
         trust = simulation::FindUntrustedTriangles(positions, mesh.Indices, gaussians.Splats);
@@ -171,7 +201,8 @@ ScanScene Simulator::LoadScene(const SceneDescription &description)
     simulation::ScanSceneDescription build;
     if (!mesh.Indices.empty())
     {
-        build.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1)};
+        build.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1),
+                                              description.EnableMeshDrawing};
     }
     const auto &context = m_impl->Context;
     if (m_impl->TracesGaussians && !description.GaussianPath.empty())
@@ -195,6 +226,11 @@ ScanScene Simulator::LoadScene(const SceneDescription &description)
     const auto buildStart = Clock::now();
     auto scene = std::make_unique<ScanScene::Impl>(context, build, info, std::move(trust.Untrusted));
     scene->Info.BuildMilliseconds = MillisecondsSince(buildStart);
+    if (description.EnableMeshDrawing)
+    {
+        scene->VertexColors = std::move(mesh.VertexColors);
+        scene->Radius = MeshRadius(positions);
+    }
     return ScanScene(std::move(scene));
 }
 
@@ -203,18 +239,17 @@ ScanResult Simulator::Scan(const ScanScene &scene, SceneMode mode, const Pose &w
     const auto start = Clock::now();
     auto &impl = *m_impl;
     const auto pose = simulation::ToLocalTransform(worldFromSensor, scene.Info().Origin);
-    const auto traceMode = static_cast<simulation::ScanMode>(mode);
     const auto &geometry = scene.m_impl->Geometry;
     double generate = 0.0;
     auto result = [&] {
         if (impl.GpuRayGeneration)
         {
-            return impl.Readback.Scan(geometry, traceMode, pose);
+            return impl.CpuReadback().Scan(geometry, mode, pose);
         }
         const auto generateStart = Clock::now();
         const auto rays = impl.Sensor.GenerateRays(pose);
         generate = MillisecondsSince(generateStart);
-        return impl.Readback.Scan(geometry, traceMode, rays);
+        return impl.CpuReadback().Scan(geometry, mode, rays);
     }();
     result.Timings.Generate = generate;
     result.Timings.Total = MillisecondsSince(start);
@@ -226,7 +261,14 @@ ScanResult Simulator::Scan(const ScanScene &scene, SceneMode mode, const Pose &w
 
 ScanResult Simulator::TraceRays(const ScanScene &scene, SceneMode mode, std::span<const LocalRay> rays)
 {
-    return m_impl->Readback.Scan(scene.m_impl->Geometry, static_cast<simulation::ScanMode>(mode), rays);
+    return m_impl->CpuReadback().Scan(scene.m_impl->Geometry, mode, rays);
+}
+
+GpuScanView Simulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
+                                  const Pose &worldFromSensor)
+{
+    const auto pose = simulation::ToLocalTransform(worldFromSensor, scene.Info().Origin);
+    return m_impl->Recorder.RecordScan(commands, scene.m_impl->Geometry, mode, pose);
 }
 
 std::uint32_t Simulator::RayCount() const noexcept

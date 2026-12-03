@@ -14,7 +14,6 @@ target_compile_features(raylidar_rt PUBLIC cxx_std_20)
 
 target_include_directories(raylidar_rt PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>"
-    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
 )
 target_include_directories(raylidar_rt SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/vulkan_radix_sort")
 

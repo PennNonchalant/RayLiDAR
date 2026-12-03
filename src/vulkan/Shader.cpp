@@ -1,6 +1,6 @@
 #include "Shader.h"
 
-#include "VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -43,25 +43,25 @@ LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const Lidar
     }
 }
 
-GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                                         const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenEnd);
-    if (mode != ScanMode::Gaussian)
+    if (mode != SceneMode::Gaussian)
     {
         m_meshTracer->SetResources(*scene.Mesh(), rays, m_hitBuffer);
         m_meshTracer->RecordTrace(commands, rt::MeshTraceParameters{rayCount});
     }
     WriteTimestamp(commands, timestamps, ScanTimestamp::MeshTraceEnd);
 
-    if (mode == ScanMode::Hybrid)
+    if (mode == SceneMode::Hybrid)
     {
         vulkan::RecordMemoryBarrier(commands, vk::PipelineStageFlagBits2::eComputeShader,
                                     vk::AccessFlagBits2::eShaderStorageWrite,
                                     vk::PipelineStageFlagBits2::eComputeShader,
                                     vk::AccessFlagBits2::eShaderStorageRead | vk::AccessFlagBits2::eShaderStorageWrite);
     }
-    if (mode != ScanMode::Mesh)
+    if (mode != SceneMode::Mesh)
     {
         const auto &gaussians = *scene.Gaussians();
         m_gaussianTracer->SetResources(gaussians, rays, m_hitBuffer);
@@ -69,7 +69,7 @@ GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands,
                                                      .GaussianIndexStride = gaussians.GaussianIndexStride(),
                                                      .SigmaCutoff = gaussians.SigmaCutoff(),
                                                      .AlphaThreshold = m_alphaThreshold,
-                                                     .MeshMissesOnly = mode == ScanMode::Hybrid};
+                                                     .MeshMissesOnly = mode == SceneMode::Hybrid};
         m_gaussianTracer->RecordTrace(commands, parameters, m_gaussianRaysPerDispatch);
     }
     WriteTimestamp(commands, timestamps, ScanTimestamp::GaussianTraceEnd);
@@ -83,14 +83,14 @@ void LidarSimulator::ResizeHitBuffer(const vulkan::VulkanContext &context, std::
     m_maxRayCount = rayCount;
 }
 
-GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                                        const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenBegin);
     return RecordTrace(commands, scene, mode, rays, rayCount, timestamps);
 }
 
-GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                                        const Transform &localFromSensor, vk::QueryPool timestamps)
 {
     WriteTimestamp(commands, timestamps, ScanTimestamp::RayGenBegin);

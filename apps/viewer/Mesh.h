@@ -8,10 +8,10 @@
 #include <optional>
 #include <span>
 
-namespace raylidar::rt
+namespace raylidar
 {
-struct TriangleGeometryView;
-} // namespace raylidar::rt
+struct MeshGeometryView;
+} // namespace raylidar
 
 namespace raylidar::viewer
 {
@@ -21,8 +21,7 @@ class Mesh
     Mesh(const vulkan::VulkanContext &context, std::span<const std::array<float, 3>> positions,
          std::span<const std::uint32_t> indices, std::span<const std::array<std::uint8_t, 3>> vertexColors);
 
-    Mesh(const vulkan::VulkanContext &context, const rt::TriangleGeometryView &geometry,
-         std::span<const std::array<std::uint8_t, 3>> vertexColors);
+    Mesh(const vulkan::VulkanContext &context, const MeshGeometryView &geometry);
 
     void RecordDraw(const vk::raii::CommandBuffer &commands) const;
 

@@ -3,7 +3,8 @@
 #include "Camera.h"
 #include "Scene.h"
 #include "vulkan/Synchronization.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <array>
 #include <cstdint>
@@ -16,7 +17,6 @@ namespace raylidar::viewer
 {
 namespace
 {
-constexpr float kGaussianAlphaThreshold = 0.5f;
 constexpr std::array kClearColor{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
     {5.0f, 0.0f, 0.0f},
@@ -86,18 +86,12 @@ Renderer::DepthAttachment::~DepthAttachment() noexcept
     vmaDestroyImage(Allocator, Image, Allocation);
 }
 
-Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory)
+Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory,
+                   Simulator &simulator, const SensorConfig &sensor)
     : m_context(context), m_vertexShader(context, shaderDirectory / "viewer" / "MeshVertex.spv"),
       m_fragmentShader(context, shaderDirectory / "viewer" / "MeshFragment.spv"),
-      m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors),
-      m_scanSensor(simulation::LidarSensorDescription{}),
-      m_simulator(context, m_scanSensor,
-                  {.MeshShader = shaderDirectory / "LidarTrace.spv",
-                   .GaussianShader = shaderDirectory / "GaussianTrace.spv",
-                   .RayGenShader = shaderDirectory / "LidarRayGen.spv",
-                   .MaxRayCount = m_scanSensor.RayCount(),
-                   .AlphaThreshold = kGaussianAlphaThreshold}),
-      m_depthFormat(SelectDepthFormat(context))
+      m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors), m_simulator(simulator),
+      m_beamCount(sensor.BeamCount), m_azimuthCount(sensor.AzimuthCount), m_depthFormat(SelectDepthFormat(context))
 {
     const auto &device = context.Device();
     m_commandPool = vk::raii::CommandPool(device, vk::CommandPoolCreateInfo({}, context.ComputeQueueFamilyIndex()));
@@ -126,9 +120,9 @@ Renderer::~Renderer() noexcept
     }
 }
 
-void Renderer::RequestScan(ScanMode mode, const simulation::Transform &localFromSensor)
+void Renderer::RequestScan(SceneMode mode, const Pose &worldFromSensor)
 {
-    m_scanRequest = ScanRequest{mode, localFromSensor};
+    m_scanRequest = ScanRequest{mode, worldFromSensor};
 }
 
 void Renderer::ResetScans()
@@ -219,9 +213,8 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     {
         const auto &request = *m_scanRequest;
         const auto &geometry = scene.ScanGeometry();
-        const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode, request.LocalFromSensor);
-        const auto &sensor = m_scanSensor.Description();
-        scan.emplace(ScanFrame{result, request.Mode, sensor.BeamCount, sensor.AzimuthCount, request.LocalFromSensor});
+        const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode, request.WorldFromSensor);
+        scan.emplace(ScanFrame{result, request.Mode, m_beamCount, m_azimuthCount, request.WorldFromSensor});
         vulkan::RecordMemoryBarrier(
             m_commandBuffer, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
@@ -283,14 +276,15 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     };
     drawMesh(scene.Geometry(), viewProjection);
 
-    const auto [x, y, z] = scene.LocalFromSensor();
-    const glm::mat4 sensorModel{
-        {x[0], y[0], z[0], 0.0f},
-        {x[1], y[1], z[1], 0.0f},
-        {x[2], y[2], z[2], 0.0f},
-        {x[3], y[3], z[3], 1.0f},
+    const auto &pose = scene.WorldFromSensor();
+    const auto &origin = scene.ScanGeometry().Info().Origin;
+    const glm::dmat4 sensorModel{
+        {pose[0][0], pose[1][0], pose[2][0], 0.0},
+        {pose[0][1], pose[1][1], pose[2][1], 0.0},
+        {pose[0][2], pose[1][2], pose[2][2], 0.0},
+        {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
     };
-    drawMesh(m_lidarMarker, viewProjection * sensorModel);
+    drawMesh(m_lidarMarker, viewProjection * glm::mat4(sensorModel));
     m_commandBuffer.endRendering();
 
     colorBarrier.setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)

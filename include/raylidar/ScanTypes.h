@@ -7,6 +7,14 @@
 
 namespace raylidar
 {
+// Which scene representation the simulator traces.
+enum class SceneMode : std::uint8_t
+{
+    Mesh,     // triangle mesh only: fastest
+    Gaussian, // 2D Gaussian splats only
+    Hybrid    // mesh first; rays that miss the mesh are traced again against the Gaussians
+};
+
 struct LocalRay
 {
     std::array<float, 3> Origin{};

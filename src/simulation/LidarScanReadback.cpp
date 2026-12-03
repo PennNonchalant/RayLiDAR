@@ -1,7 +1,8 @@
 #include "LidarScanReadback.h"
 
 #include "vulkan/Synchronization.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <chrono>
 #include <utility>
@@ -55,7 +56,7 @@ LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, Lidar
 {
 }
 
-template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(ScanMode mode, const RecordScan &recordScan)
+template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(SceneMode mode, const RecordScan &recordScan)
 {
     const auto submitStart = Clock::now();
     const auto &commands = m_commands.Begin();
@@ -79,7 +80,7 @@ template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(ScanMode m
     return result;
 }
 
-ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mode) const
+ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, SceneMode mode) const
 {
     ScanResult result;
     const auto [queryResult, timestamps] = m_timestampPool.getResults<std::uint64_t>(
@@ -93,11 +94,11 @@ ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mo
             return static_cast<double>(ticks) * m_timestampPeriod / 1.0e6;
         };
         result.Timings.RayGen = elapsed(ScanTimestamp::RayGenBegin, ScanTimestamp::RayGenEnd);
-        if (mode != ScanMode::Gaussian)
+        if (mode != SceneMode::Gaussian)
         {
             result.Timings.MeshTrace = elapsed(ScanTimestamp::RayGenEnd, ScanTimestamp::MeshTraceEnd);
         }
-        if (mode != ScanMode::Mesh)
+        if (mode != SceneMode::Mesh)
         {
             result.Timings.GaussianTrace = elapsed(ScanTimestamp::MeshTraceEnd, ScanTimestamp::GaussianTraceEnd);
         }
@@ -112,7 +113,7 @@ ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mo
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, SceneMode mode, std::span<const rt::Ray> rays)
 {
     if (rays.empty())
     {
@@ -145,7 +146,7 @@ ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::s
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, const Transform &localFromSensor)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, SceneMode mode, const Transform &localFromSensor)
 {
     const auto scanStart = Clock::now();
 

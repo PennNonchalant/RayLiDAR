@@ -5,7 +5,8 @@
 #include "MeshScene.h"
 #include "TraceTypes.h"
 #include "vulkan/Buffer.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <algorithm>
 #include <array>

@@ -1,5 +1,5 @@
 #pragma once
-#include "simulation/KittiBundle.h"
+#include <raylidar/ScanTypes.h>
 
 #include <array>
 
@@ -14,12 +14,12 @@ class Lidar
     void Turn(double radians) noexcept;
 
     [[nodiscard]]
-    const simulation::Matrix4d &WorldFromSensor() const noexcept
+    const Pose &WorldFromSensor() const noexcept
     {
         return m_worldFromSensor;
     }
 
   private:
-    simulation::Matrix4d m_worldFromSensor{};
+    Pose m_worldFromSensor{};
 };
 } // namespace raylidar::viewer

@@ -1,6 +1,6 @@
 #include "AccelerationStructure.h"
 
-#include "vulkan/VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <stdexcept>
 #include <utility>

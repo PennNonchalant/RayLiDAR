@@ -12,8 +12,21 @@
 #include <span>
 #include <string_view>
 
+namespace vk::raii
+{
+class CommandBuffer;
+} // namespace vk::raii
+
+namespace raylidar::vulkan
+{
+class VulkanContext;
+} // namespace raylidar::vulkan
+
 namespace raylidar
 {
+struct GpuScanView;
+struct MeshGeometryView;
+
 // Defaults approximate the Velodyne HDL-64E used by KITTI-360. Sensor frame: +x forward, +y left, +z up.
 // Beams are spread evenly from ElevationMinDegrees (beam 0) to ElevationMaxDegrees; azimuth steps cover 360 degrees.
 struct SensorConfig
@@ -26,14 +39,6 @@ struct SensorConfig
 
     float RangeMin = 0.0f;   // metres, >= 0
     float RangeMax = 120.0f; // metres, > RangeMin
-};
-
-// Which scene representation the simulator traces.
-enum class SceneMode : std::uint8_t
-{
-    Mesh,     // triangle mesh only: fastest
-    Gaussian, // 2D Gaussian splats only
-    Hybrid    // mesh first; rays that miss the mesh are traced again against the Gaussians
 };
 
 struct ScanConfig
@@ -61,6 +66,8 @@ struct SceneDescription
     std::uint32_t GaussianBlasGroupSizeLog2 = 0;
     bool PruneGaussians = true;
     std::optional<bool> GpuMorton;
+    bool EnableMeshDrawing = false;
+    bool ComputeTriangleTrust = true;
 };
 
 struct SceneInfo
@@ -96,6 +103,9 @@ class ScanScene
     [[nodiscard]]
     RAYLIDAR_EXPORT std::span<const std::uint8_t> UntrustedTriangles() const noexcept;
 
+    [[nodiscard]]
+    RAYLIDAR_EXPORT MeshGeometryView MeshGeometry() const;
+
   private:
     friend class Simulator;
 
@@ -108,6 +118,7 @@ class Simulator
 {
   public:
     RAYLIDAR_EXPORT explicit Simulator(const ScanConfig &config);
+    RAYLIDAR_EXPORT Simulator(const vulkan::VulkanContext &context, const ScanConfig &config);
 
     RAYLIDAR_EXPORT ~Simulator();
 
@@ -125,6 +136,10 @@ class Simulator
 
     [[nodiscard]]
     RAYLIDAR_EXPORT ScanResult TraceRays(const ScanScene &scene, SceneMode mode, std::span<const LocalRay> rays);
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene,
+                                           SceneMode mode, const Pose &worldFromSensor);
 
     [[nodiscard]]
     RAYLIDAR_EXPORT std::uint32_t RayCount() const noexcept;

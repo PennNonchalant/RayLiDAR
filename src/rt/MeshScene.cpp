@@ -2,7 +2,8 @@
 
 #include "SceneBuffers.h"
 #include "vulkan/Synchronization.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <algorithm>
 #include <limits>

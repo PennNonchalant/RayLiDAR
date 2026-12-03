@@ -17,16 +17,16 @@ class LidarScanReadback
     LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator, const LidarSensor &sensor);
 
     [[nodiscard]]
-    ScanResult Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays);
+    ScanResult Scan(const ScanScene &scene, SceneMode mode, std::span<const rt::Ray> rays);
 
     [[nodiscard]]
-    ScanResult Scan(const ScanScene &scene, ScanMode mode, const Transform &localFromSensor);
+    ScanResult Scan(const ScanScene &scene, SceneMode mode, const Transform &localFromSensor);
 
   private:
-    template <typename RecordScan> ScanResult ScanRays(ScanMode mode, const RecordScan &recordScan);
+    template <typename RecordScan> ScanResult ScanRays(SceneMode mode, const RecordScan &recordScan);
 
     [[nodiscard]]
-    ScanResult ReadScanResult(std::uint32_t rayCount, ScanMode mode) const;
+    ScanResult ReadScanResult(std::uint32_t rayCount, SceneMode mode) const;
 
     const vulkan::VulkanContext &m_context;
     LidarSimulator &m_simulator;
