@@ -17,6 +17,7 @@ constexpr std::uint32_t kWorkgroupSize = 64;
 constexpr std::uint32_t kGaussianHitBatchSizeConstantId = 0;
 constexpr std::uint32_t kCandidateAlphaBoundConstantId = 1;
 constexpr std::uint32_t kPrefixAlphaBoundConstantId = 2;
+constexpr std::uint32_t kTMaxBoundConstantId = 3;
 
 vulkan::ComputePipeline MakePipeline(const vulkan::VulkanContext &context, const vulkan::Shader &shader,
                                      RayQueryMode mode, GaussianTraceOptions gaussianOptions)
@@ -46,11 +47,13 @@ vulkan::ComputePipeline MakePipeline(const vulkan::VulkanContext &context, const
         vk::SpecializationMapEntry{kGaussianHitBatchSizeConstantId, 0, wordSize},
         vk::SpecializationMapEntry{kCandidateAlphaBoundConstantId, wordSize, sizeof(vk::Bool32)},
         vk::SpecializationMapEntry{kPrefixAlphaBoundConstantId, 2 * wordSize, sizeof(vk::Bool32)},
+        vk::SpecializationMapEntry{kTMaxBoundConstantId, 3 * wordSize, sizeof(vk::Bool32)},
     };
-    const std::array<std::uint32_t, 3> values{
+    const std::array<std::uint32_t, 4> values{
         gaussianOptions.HitBatchSize,
         gaussianOptions.CandidateAlphaBound ? VK_TRUE : VK_FALSE,
         gaussianOptions.PrefixAlphaBound ? VK_TRUE : VK_FALSE,
+        gaussianOptions.TMaxBound ? VK_TRUE : VK_FALSE,
     };
     const vk::SpecializationInfo specialization(static_cast<std::uint32_t>(entries.size()), entries.data(),
                                                 sizeof(values), values.data());

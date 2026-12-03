@@ -23,6 +23,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,6 +61,8 @@ struct Options
     std::uint32_t BlasGroupSizeLog2 = rt::kDefaultGaussianBlasGroupSizeLog2;
     std::size_t GaussianChunkSize = 0;
     bool GpuRayGen = true;
+    bool GpuGaussianProxy = true;
+    std::optional<bool> GpuMorton;
     bool PruneGaussians = true;
 };
 
@@ -75,8 +78,13 @@ void PrintUsage(std::ostream &out)
         << "Gaussian options (--gaussian, --hybrid, --compare):\n"
         << "  --hit-batch-size <K>            batch size (default " << rt::kDefaultGaussianHitBatchSize << ")\n"
         << "  --gaussian-blas <log2|single>   single (default) or 0 for one BLAS, positive log2 for Morton groups\n"
+        << "  --gaussian-proxy <cpu|gpu>     triangle proxy generation (default gpu)\n"
+        << "                                 gpu uses GaussianProxy.spv beside GaussianTrace.spv\n"
+        << "  --gaussian-morton <cpu|gpu>    grouped BLAS Morton encoding and sort (default gpu when supported)\n"
+        << "                                 gpu requires GPU proxies, single skips Morton\n"
         << "  --gaussian-chunk-size <log2>    0 for all rays (default), positive log2 for 2^log2 rays per chunk\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
+        << "  --tmax-bound <on|off>           toggle all dynamic TMax bounds (default on, off overrides alpha flags)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
         << "  --prefix-alpha-bound <on|off>    tighten using a candidate prefix (default on)\n";
 }
@@ -146,6 +154,14 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         {
             options.BlasGroupSizeLog2 = value == "single" ? 0u : static_cast<std::uint32_t>(std::stoul(args[next + 1]));
         }
+        else if (flag == "--gaussian-proxy" && (value == "cpu" || value == "gpu"))
+        {
+            options.GpuGaussianProxy = value == "gpu";
+        }
+        else if (flag == "--gaussian-morton" && (value == "cpu" || value == "gpu"))
+        {
+            options.GpuMorton = value == "gpu";
+        }
         else if (flag == "--gaussian-chunk-size")
         {
             std::size_t log2 = 0;
@@ -160,6 +176,10 @@ std::optional<Options> ParseOptions(std::span<char *> args)
         else if (flag == "--gaussian-prune" && (value == "on" || value == "off"))
         {
             options.PruneGaussians = value == "on";
+        }
+        else if (flag == "--tmax-bound" && (value == "on" || value == "off"))
+        {
+            options.GaussianOptions.TMaxBound = value == "on";
         }
         else if (flag == "--candidate-alpha-bound" && (value == "on" || value == "off"))
         {
@@ -182,13 +202,17 @@ std::optional<Options> ParseOptions(std::span<char *> args)
     return options;
 }
 
-void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options)
+void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &options, bool gpuMorton)
 {
+    const auto mortonBackend = gpuMorton ? "GPU" : "CPU";
+    const auto &trace = options.GaussianOptions;
     std::cout << "Gaussian BLASes:    " << scene.BlasCount() << " (up to " << scene.GaussiansPerBatch()
               << " splats each)\n"
-              << "Gaussian trace:     K=" << options.GaussianOptions.HitBatchSize
-              << ", candidate alpha bound=" << (options.GaussianOptions.CandidateAlphaBound ? "on" : "off")
-              << ", prefix alpha bound=" << (options.GaussianOptions.PrefixAlphaBound ? "on" : "off") << '\n'
+              << "Gaussian proxy generation: " << (options.GpuGaussianProxy ? "GPU" : "CPU") << '\n'
+              << "Gaussian Morton:    " << (scene.GaussianIndexStride() == 0 ? "off" : mortonBackend) << '\n'
+              << "Gaussian trace:     K=" << trace.HitBatchSize << ", TMax bound=" << (trace.TMaxBound ? "on" : "off")
+              << ", candidate alpha bound=" << (trace.TMaxBound && trace.CandidateAlphaBound ? "on" : "off")
+              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n'
               << "Gaussian chunk size: "
               << (options.GaussianChunkSize == 0 ? "all" : std::to_string(options.GaussianChunkSize)) << '\n';
 }
@@ -255,9 +279,17 @@ void RunEvaluation(const Options &options)
 
     vulkan::VulkanContext context;
     std::cout << "Device:             " << context.PhysicalDeviceProperties().deviceName.data() << '\n';
+    const bool grouped = useGaussian && options.BlasGroupSizeLog2 != 0;
+    const bool gpuMortonSupported = options.GpuGaussianProxy && context.SupportsGpuMorton();
+    const bool gpuMorton = grouped && options.GpuMorton.value_or(gpuMortonSupported);
+    if (gpuMorton && !gpuMortonSupported)
+    {
+        throw std::invalid_argument("GPU Morton requires GPU proxy generation and Vulkan GPU Morton support");
+    }
     std::optional<rt::MeshScene> meshScene;
     std::optional<rt::GaussianScene> gaussianScene;
     const auto buildStart = Clock::now();
+    Clock::time_point buildReady;
     {
         rt::ASBuilder builder(context);
         vulkan::CommandContext commands(context);
@@ -272,15 +304,20 @@ void RunEvaluation(const Options &options)
         }
         if (useGaussian)
         {
+            const auto proxyShader =
+                options.GpuGaussianProxy ? options.GaussianShader.parent_path() / rt::kGaussianProxyShader : fs::path{};
             gaussianScene.emplace(context, rt::GaussianSceneDescription{
                                                .Gaussians = gaussians,
                                                .SigmaCutoff = options.SigmaCutoff,
                                                .BlasGroupSizeLog2 = options.BlasGroupSizeLog2,
+                                               .ProxyShader = proxyShader,
+                                               .GpuMorton = gpuMorton,
                                            });
             gaussianScene->RecordBuild(commandBuffer, builder);
         }
         commands.End();
         commands.SubmitAndWait();
+        buildReady = Clock::now();
     }
 
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
@@ -307,10 +344,12 @@ void RunEvaluation(const Options &options)
         {
             gaussianSimulator->EnableGpuRayGeneration(rayGenShader, sensor);
         }
-        PrintGaussianConfiguration(*gaussianScene, options);
+        PrintGaussianConfiguration(*gaussianScene, options, gpuMorton);
     }
+    const auto asBuildMs = std::chrono::duration<double, std::milli>(buildReady - buildStart).count();
     const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();
-    std::cout << "Scene and pipeline setup: " << buildMs << " ms\n";
+    std::cout << "Scene AS build: " << asBuildMs << " ms\n"
+              << "Scene and pipeline setup: " << buildMs << " ms\n";
 
     if (!options.OutputDirectory.empty())
     {

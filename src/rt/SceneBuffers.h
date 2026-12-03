@@ -8,12 +8,12 @@
 namespace raylidar::rt
 {
 [[nodiscard]]
-inline vulkan::Buffer MakeTriangleBuildInputBuffer(const vulkan::VulkanContext &context, vk::DeviceSize size)
+inline vulkan::Buffer MakeTriangleBuildInputBuffer(const vulkan::VulkanContext &context, vk::DeviceSize size,
+                                                   vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eTransferDst)
 {
     vulkan::BufferDescription description;
     description.Size = size;
-    description.Usage = vk::BufferUsageFlagBits::eTransferDst |
-                        vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR |
+    description.Usage = usage | vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR |
                         vk::BufferUsageFlagBits::eShaderDeviceAddress;
     description.MinimumAlignment = 4;
     return vulkan::Buffer(context, description);

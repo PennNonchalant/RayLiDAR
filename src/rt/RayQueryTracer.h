@@ -42,6 +42,7 @@ struct GaussianTraceOptions
     std::uint32_t HitBatchSize = kDefaultGaussianHitBatchSize;
     bool CandidateAlphaBound = true;
     bool PrefixAlphaBound = true;
+    bool TMaxBound = true;
 };
 
 class MeshScene;

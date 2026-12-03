@@ -1,15 +1,20 @@
 #pragma once
 
 #include "ASBuilder.h"
+#include "vulkan/DescriptorBindings.h"
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace raylidar::rt
 {
+class GaussianMorton;
+
 struct Gaussian
 {
     std::array<float, 3> Center{};
@@ -21,39 +26,26 @@ struct Gaussian
 };
 
 inline constexpr std::uint32_t kDefaultGaussianBlasGroupSizeLog2 = 0;
+inline constexpr char kGaussianProxyShader[] = "GaussianProxy.spv";
 
 struct GaussianSceneDescription
 {
     std::span<const Gaussian> Gaussians{};
     float SigmaCutoff = 3.0f;
     std::uint32_t BlasGroupSizeLog2 = kDefaultGaussianBlasGroupSizeLog2;
-};
-
-struct GaussianProxyBatch
-{
-    std::size_t StartIndex = 0;
-    std::uint32_t Count = 0;
-};
-
-struct GaussianProxyGeometry
-{
-    std::vector<std::array<float, 3>> Vertices;
-    std::vector<std::uint32_t> Indices;
-    std::vector<std::uint32_t> GaussianIndices;
-    std::vector<GaussianProxyBatch> Batches;
-
-    static GaussianProxyGeometry Create(const GaussianSceneDescription &description, std::uint32_t gaussiansPerBatch);
+    std::filesystem::path ProxyShader;
+    bool GpuMorton = false;
 };
 
 class GaussianScene
 {
   public:
     GaussianScene(const vulkan::VulkanContext &context, const GaussianSceneDescription &description);
-    ~GaussianScene() = default;
+    ~GaussianScene();
 
     GaussianScene(const GaussianScene &) = delete;
     GaussianScene &operator=(const GaussianScene &) = delete;
-    GaussianScene(GaussianScene &&) noexcept = default;
+    GaussianScene(GaussianScene &&) noexcept;
     GaussianScene &operator=(GaussianScene &&) = delete;
 
     void RecordBuild(const vk::raii::CommandBuffer &commandBuffer, ASBuilder &builder);
@@ -102,18 +94,36 @@ class GaussianScene
     }
 
   private:
+    struct ProxyUploads
+    {
+        vulkan::Buffer Vertices;
+        vulkan::Buffer Indices;
+    };
+
+    struct ProxyDispatch
+    {
+        ProxyDispatch(const vulkan::VulkanContext &context, const std::filesystem::path &shaderPath);
+
+        vulkan::ComputePipeline Pipeline;
+        vulkan::DescriptorBindings Bindings;
+        std::uint32_t MaxGroupsX = 0;
+    };
+
     struct BuildResources
     {
         vulkan::Buffer VertexBuffer;
         vulkan::Buffer IndexBuffer;
         vulkan::Buffer GaussianUpload;
         std::optional<vulkan::Buffer> GaussianIndexUpload;
-        vulkan::Buffer VertexUpload;
-        vulkan::Buffer IndexUpload;
-        std::vector<GaussianProxyBatch> Batches;
+        std::optional<ProxyUploads> Uploads;
+        std::optional<ProxyDispatch> Dispatch;
+        std::unique_ptr<GaussianMorton> Morton{};
     };
 
+    void RecordProxyBuild(const vk::raii::CommandBuffer &commandBuffer) const;
+
     float m_sigmaCutoff = 0.0f;
+    std::uint32_t m_gaussianCount = 0;
     std::uint32_t m_gaussiansPerBatch = 0;
     vulkan::Buffer m_gaussianBuffer;
     std::optional<vulkan::Buffer> m_gaussianIndexBuffer;

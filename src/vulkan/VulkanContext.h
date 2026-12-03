@@ -52,6 +52,18 @@ class VulkanContext
     }
 
     [[nodiscard]]
+    vk::PhysicalDevice PhysicalDevice() const noexcept
+    {
+        return *m_physicalDevice;
+    }
+
+    [[nodiscard]]
+    bool SupportsGpuMorton() const noexcept
+    {
+        return m_supportsGpuMorton;
+    }
+
+    [[nodiscard]]
     VmaAllocator Allocator() const noexcept
     {
         return m_allocator.get();
@@ -98,6 +110,7 @@ class VulkanContext
 
     vk::raii::PhysicalDevice m_physicalDevice = nullptr;
     vk::PhysicalDeviceProperties m_physicalDeviceProperties{};
+    bool m_supportsGpuMorton = false;
     vk::PhysicalDeviceAccelerationStructurePropertiesKHR m_accelerationStructureProperties{};
 
     std::uint32_t m_computeQueueFamilyIndex = std::numeric_limits<std::uint32_t>::max();

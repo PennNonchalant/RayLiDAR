@@ -1,3 +1,5 @@
+import common.Gaussian;
+
 [vk::constant_id(0)]
 const uint kHitBatchSize = 16u;
 
@@ -6,6 +8,9 @@ const bool kCandidateAlphaBound = true;
 
 [vk::constant_id(2)]
 const bool kPrefixAlphaBound = true;
+
+[vk::constant_id(3)]
+const bool kTMaxBound = true;
 
 struct Ray
 {
@@ -23,16 +28,6 @@ struct Hit
     uint InstanceId;
     uint PrimitiveId;
     float2 Barycentrics;
-};
-
-struct Gaussian
-{
-    float3 Center;
-    float Opacity;
-    float3 AxisU;
-    float SigmaU;
-    float3 AxisV;
-    float SigmaV;
 };
 
 struct GaussianTraceParameters
@@ -138,7 +133,7 @@ void main(uint3 id : SV_DispatchThreadID)
         while (query.Proceed())
         {
             float t = query.CandidateTriangleRayT();
-            if (t > batchTMax)
+            if (kTMaxBound && t > batchTMax)
             {
                 query.CommitNonOpaqueTriangleHit();
                 hasMore = true;
@@ -205,16 +200,16 @@ void main(uint3 id : SV_DispatchThreadID)
             }
             candidates[slot] = {t, gaussianIndex, alpha};
 
-            if (kCandidateAlphaBound &&
+            if (kTMaxBound && kCandidateAlphaBound &&
                 accumulatedAlpha + (1.0f - accumulatedAlpha) * alpha >= parameters.AlphaThreshold)
             {
                 batchTMax = min(batchTMax, t);
             }
-            if (candidateCount == kHitBatchSize)
+            if (kTMaxBound && candidateCount == kHitBatchSize)
             {
                 batchTMax = min(batchTMax, candidates[kHitBatchSize - 1].T);
             }
-            if (kPrefixAlphaBound && candidateCount > 1u && candidateCount > previousCandidateCount &&
+            if (kTMaxBound && kPrefixAlphaBound && candidateCount > 1u && candidateCount > previousCandidateCount &&
                 ((candidateCount & (candidateCount - 1u)) == 0u || candidateCount == kHitBatchSize))
             {
                 batchTMax = CumulativeAlphaBound(candidates, candidateCount, accumulatedAlpha, batchTMax);
@@ -224,7 +219,7 @@ void main(uint3 id : SV_DispatchThreadID)
         for (uint slot = 0; slot < candidateCount; ++slot)
         {
             GaussianCandidate candidate = candidates[slot];
-            if (candidate.T > batchTMax)
+            if (kTMaxBound && candidate.T > batchTMax)
             {
                 hasMore = true;
                 break;

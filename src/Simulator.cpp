@@ -457,9 +457,11 @@ struct Simulator::Impl
 
         if (NeedsGaussians(Mode))
         {
+            const auto proxyShader = shaders.GaussianTrace.parent_path() / rt::kGaussianProxyShader;
             const rt::GaussianSceneDescription description{
                 .Gaussians = scene.Gaussians,
                 .SigmaCutoff = config.Gaussian.SigmaCutoff,
+                .ProxyShader = std::filesystem::is_regular_file(proxyShader) ? proxyShader : std::filesystem::path{},
             };
             GaussianWorld.emplace(Context, description);
         }

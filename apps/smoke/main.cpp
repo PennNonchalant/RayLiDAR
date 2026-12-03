@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <span>
@@ -252,7 +253,8 @@ void RunComputeSmoke(const raylidar::vulkan::VulkanContext &context, const std::
 }
 
 void RunGaussianRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, const raylidar::vulkan::Shader &shader,
-                              raylidar::rt::GaussianTraceOptions options, std::uint32_t blasGroupSizeLog2)
+                              raylidar::rt::GaussianTraceOptions options, std::uint32_t blasGroupSizeLog2,
+                              const std::filesystem::path &proxyShader)
 {
     std::vector<raylidar::rt::Gaussian> gaussians{
         {{0.0f, 0.0f, 2.0f}, 0.3f},  {{8.0f, 0.0f, 2.0f}, 0.3f},  {{8.125f, 0.0f, 2.0f}, 0.3f},
@@ -283,7 +285,8 @@ void RunGaussianRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, co
         {64.0f, 0},
     }};
 
-    raylidar::rt::GaussianScene scene(context, {.Gaussians = gaussians, .BlasGroupSizeLog2 = blasGroupSizeLog2});
+    raylidar::rt::GaussianScene scene(
+        context, {.Gaussians = gaussians, .BlasGroupSizeLog2 = blasGroupSizeLog2, .ProxyShader = proxyShader});
     raylidar::rt::ASBuilder builder(context);
     raylidar::rt::RayQueryTracer tracer(context, shader, raylidar::rt::RayQueryMode::Gaussian, options);
 
@@ -331,6 +334,63 @@ void RunGaussianRayQuerySmoke(const raylidar::vulkan::VulkanContext &context, co
 
     std::cout << "Gaussian ray query smoke passed (K=" << options.HitBatchSize << ").\n";
 }
+
+void RunGaussianMortonSmoke(const raylidar::vulkan::VulkanContext &context, const std::filesystem::path &proxyShader)
+{
+    namespace rt = raylidar::rt;
+    namespace vulkan = raylidar::vulkan;
+    constexpr std::uint32_t count = 8207;
+    constexpr std::uint32_t bucketCount = 5;
+    std::vector<rt::Gaussian> gaussians(count);
+    for (std::uint32_t index = 0; index < count; ++index)
+    {
+        gaussians[index].Center[0] = static_cast<float>((index + 2) % bucketCount);
+    }
+
+    std::vector<std::uint32_t> expected;
+    expected.reserve(count);
+    for (std::uint32_t bucket = 0; bucket < bucketCount; ++bucket)
+    {
+        for (auto index = (bucket + bucketCount - 2) % bucketCount; index < count; index += bucketCount)
+        {
+            expected.push_back(index);
+        }
+    }
+
+    std::vector<std::uint32_t> ids(count);
+    const auto bytes = std::as_writable_bytes(std::span(ids));
+    const vulkan::Buffer readback(
+        context, {bytes.size(), vk::BufferUsageFlagBits::eTransferDst, vulkan::BufferMemoryUsage::Readback});
+    for (const bool gpu : {false, true})
+    {
+        rt::GaussianScene scene(
+            context, {.Gaussians = gaussians, .BlasGroupSizeLog2 = 8, .ProxyShader = proxyShader, .GpuMorton = gpu});
+        rt::ASBuilder builder(context);
+        vulkan::CommandContext commands(context);
+        const auto &commandBuffer = commands.Begin();
+        scene.RecordBuild(commandBuffer, builder);
+        vulkan::RecordMemoryBarrier(commandBuffer,
+                                    vk::PipelineStageFlagBits2::eComputeShader | vk::PipelineStageFlagBits2::eCopy,
+                                    vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite,
+                                    vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferRead);
+        commandBuffer.copyBuffer(scene.GaussianIndexBuffer()->Handle(), readback.Handle(),
+                                 vk::BufferCopy{0, 0, bytes.size()});
+        vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eCopy,
+                                    vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
+                                    vk::AccessFlagBits2::eHostRead);
+        commands.End();
+        commands.SubmitAndWait();
+        scene.ReleaseUploadResources();
+        readback.Read(bytes);
+        if (ids != expected)
+        {
+            throw std::runtime_error(gpu ? "GPU Morton ID order differs from expected"
+                                         : "CPU Morton ID order differs from expected");
+        }
+    }
+
+    std::cout << "Gaussian Morton smoke passed (" << count << " IDs).\n";
+}
 } // namespace
 
 int main(int argc, char *argv[])
@@ -362,16 +422,25 @@ int main(int argc, char *argv[])
 
             RunMeshRayQuerySmoke(context, argv[2]);
             RunComputeSmoke(context, argv[1]);
-            const raylidar::vulkan::Shader gaussianShader(context, argv[3]);
+            const std::filesystem::path gaussianShaderPath = argv[3];
+            const raylidar::vulkan::Shader gaussianShader(context, gaussianShaderPath);
+            const auto proxyShader = gaussianShaderPath.parent_path() / raylidar::rt::kGaussianProxyShader;
+            if (context.SupportsGpuMorton())
+            {
+                RunGaussianMortonSmoke(context, proxyShader);
+            }
             for (const std::uint32_t size : {1u, 4u, 8u, 16u, 32u, 64u})
             {
-                RunGaussianRayQuerySmoke(context, gaussianShader, {.HitBatchSize = size}, 0);
-                RunGaussianRayQuerySmoke(context, gaussianShader, {.HitBatchSize = size}, 2);
+                RunGaussianRayQuerySmoke(context, gaussianShader, {.HitBatchSize = size}, 0, proxyShader);
+                RunGaussianRayQuerySmoke(context, gaussianShader, {.HitBatchSize = size}, 2, proxyShader);
             }
-            RunGaussianRayQuerySmoke(context, gaussianShader, {.CandidateAlphaBound = false}, 0);
-            RunGaussianRayQuerySmoke(context, gaussianShader, {.PrefixAlphaBound = false}, 0);
+            RunGaussianRayQuerySmoke(context, gaussianShader, {.CandidateAlphaBound = false}, 0, proxyShader);
+            RunGaussianRayQuerySmoke(context, gaussianShader, {.PrefixAlphaBound = false}, 0, proxyShader);
             RunGaussianRayQuerySmoke(context, gaussianShader, {.CandidateAlphaBound = false, .PrefixAlphaBound = false},
-                                     0);
+                                     0, proxyShader);
+            RunGaussianRayQuerySmoke(context, gaussianShader, {.TMaxBound = false}, 0, proxyShader);
+            RunGaussianRayQuerySmoke(context, gaussianShader, {}, 0, {});
+            RunGaussianRayQuerySmoke(context, gaussianShader, {}, 2, {});
         }
 
         std::cout << "Vulkan smoke completed\n";
