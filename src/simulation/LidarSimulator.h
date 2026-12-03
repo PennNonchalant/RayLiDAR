@@ -96,11 +96,18 @@ class LidarSimulator
                     std::size_t count);
 
   private:
+    template <typename Parameters, typename RecordRays>
+    void RecordScan(const vk::raii::CommandBuffer &commandBuffer, const Parameters &parameters,
+                    const RecordRays &recordRays);
+
     // Traces rayCount rays already in rays (or written there by recordRays in the same submission) and reads the
     // hits back. Does not build points.
     template <typename SceneType, typename Parameters, typename RecordRays>
-    ScanResult TraceRays(const SceneType &scene, const vulkan::Buffer &rays, std::uint32_t rayCount,
-                         Parameters parameters, const RecordRays &recordRays);
+    ScanResult ScanRays(const SceneType &scene, const vulkan::Buffer &rays, std::uint32_t rayCount,
+                        Parameters parameters, const RecordRays &recordRays);
+
+    [[nodiscard]]
+    ScanResult ReadScanResult(std::uint32_t rayCount) const;
 
     // Uploads rays from the CPU, traces them and builds points.
     template <typename SceneType, typename Parameters>

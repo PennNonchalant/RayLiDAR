@@ -100,20 +100,10 @@ LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const std::
     m_timestampPool = vk::raii::QueryPool(context.Device(), queryPoolInfo);
 }
 
-template <typename SceneType, typename Parameters, typename RecordRays>
-ScanResult LidarSimulator::TraceRays(const SceneType &scene, const vulkan::Buffer &rays, std::uint32_t rayCount,
-                                     Parameters parameters, const RecordRays &recordRays)
+template <typename Parameters, typename RecordRays>
+void LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commandBuffer, const Parameters &parameters,
+                                const RecordRays &recordRays)
 {
-    ScanResult result;
-    parameters.RayCount = rayCount;
-    const vk::DeviceSize hitBytes = static_cast<vk::DeviceSize>(rayCount) * sizeof(rt::Hit);
-
-    const auto submitStart = Clock::now();
-    m_tracer.SetResources(scene, rays, m_hitBuffer);
-
-    const auto &commandBuffer = m_commands.Begin();
-
-    commandBuffer.resetQueryPool(*m_timestampPool, 0, kTimestampCount);
     commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *m_timestampPool, 0);
 
     recordRays(commandBuffer);
@@ -121,6 +111,21 @@ ScanResult LidarSimulator::TraceRays(const SceneType &scene, const vulkan::Buffe
 
     m_tracer.RecordTrace(commandBuffer, parameters);
     commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *m_timestampPool, 2);
+}
+
+template <typename SceneType, typename Parameters, typename RecordRays>
+ScanResult LidarSimulator::ScanRays(const SceneType &scene, const vulkan::Buffer &rays, std::uint32_t rayCount,
+                                    Parameters parameters, const RecordRays &recordRays)
+{
+    parameters.RayCount = rayCount;
+    const vk::DeviceSize hitBytes = static_cast<vk::DeviceSize>(rayCount) * sizeof(rt::Hit);
+
+    const auto submitStart = Clock::now();
+    m_tracer.SetResources(scene, rays, m_hitBuffer);
+
+    const auto &commandBuffer = m_commands.Begin();
+    commandBuffer.resetQueryPool(*m_timestampPool, 0, kTimestampCount);
+    RecordScan(commandBuffer, parameters, recordRays);
 
     vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eComputeShader,
                                 vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eCopy,
@@ -134,8 +139,16 @@ ScanResult LidarSimulator::TraceRays(const SceneType &scene, const vulkan::Buffe
 
     m_commands.End();
     m_commands.SubmitAndWait();
-    result.Timings.SubmitWait = MillisecondsSince(submitStart);
+    const double submitWait = MillisecondsSince(submitStart);
 
+    auto result = ReadScanResult(rayCount);
+    result.Timings.SubmitWait = submitWait;
+    return result;
+}
+
+ScanResult LidarSimulator::ReadScanResult(std::uint32_t rayCount) const
+{
+    ScanResult result;
     const auto [queryResult, timestamps] = m_timestampPool.getResults<std::uint64_t>(
         0, kTimestampCount, kTimestampCount * sizeof(std::uint64_t), sizeof(std::uint64_t),
         vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
@@ -176,8 +189,8 @@ ScanResult LidarSimulator::ScanUploadedRays(const SceneType &scene, std::span<co
     m_rayBuffer.Write(std::as_bytes(rays));
     const double upload = MillisecondsSince(uploadStart);
 
-    auto result = TraceRays(scene, m_rayBuffer, static_cast<std::uint32_t>(rays.size()), parameters,
-                            [](const vk::raii::CommandBuffer &) {});
+    auto result = ScanRays(scene, m_rayBuffer, static_cast<std::uint32_t>(rays.size()), parameters,
+                           [](const vk::raii::CommandBuffer &) {});
     result.Timings.Upload = upload;
 
     BuildPoints(result, [rays](std::size_t index) -> const rt::Ray & { return rays[index]; });
@@ -240,7 +253,7 @@ ScanResult LidarSimulator::ScanGeneratedRays(const SceneType &scene, const Senso
     }
 
     auto result =
-        TraceRays(scene, *m_deviceRayBuffer, rayCount, parameters, [&](const vk::raii::CommandBuffer &commandBuffer) {
+        ScanRays(scene, *m_deviceRayBuffer, rayCount, parameters, [&](const vk::raii::CommandBuffer &commandBuffer) {
             m_rayGenerator->Record(commandBuffer, rays.Sensor.Description(), rays.SensorToWorld,
                                    static_cast<std::uint32_t>(first), rayCount, useRayIndices);
             vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eComputeShader,
