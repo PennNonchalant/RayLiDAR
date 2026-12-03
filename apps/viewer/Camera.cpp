@@ -2,6 +2,7 @@
 
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 
 #include <cmath>
@@ -14,11 +15,17 @@ glm::vec3 Camera::Forward() const noexcept
     return {horizontal * std::cos(Yaw), horizontal * std::sin(Yaw), std::sin(Pitch)};
 }
 
+glm::vec3 Camera::Right() const noexcept
+{
+    return {std::sin(Yaw), -std::cos(Yaw), 0.0f};
+}
+
 glm::mat4 Camera::ViewProjectionMatrix(float aspectRatio) const
 {
-    const auto view = glm::lookAtRH(Position, Position + Forward(), glm::vec3{0.0f, 0.0f, 1.0f});
+    const auto forward = Forward();
+    const auto viewRotation = glm::lookAtRH(glm::vec3{0.0f}, forward, glm::cross(Right(), forward));
     auto projection = glm::perspectiveRH_ZO(glm::radians(45.0f), aspectRatio, NearPlane, FarPlane);
     projection[1][1] = -projection[1][1];
-    return projection * view;
+    return glm::translate(projection * viewRotation, -Position);
 }
 } // namespace raylidar::viewer

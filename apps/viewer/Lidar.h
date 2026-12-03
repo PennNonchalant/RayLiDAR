@@ -8,7 +8,7 @@ namespace raylidar::viewer
 class Lidar
 {
   public:
-    explicit Lidar(const std::array<double, 3> &worldPosition) noexcept;
+    Lidar(const std::array<double, 3> &worldPosition, double yaw) noexcept;
 
     void MoveForward(double meters) noexcept;
     void Turn(double radians) noexcept;

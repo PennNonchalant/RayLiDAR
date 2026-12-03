@@ -16,6 +16,9 @@ struct Camera
     glm::vec3 Forward() const noexcept;
 
     [[nodiscard]]
+    glm::vec3 Right() const noexcept;
+
+    [[nodiscard]]
     glm::mat4 ViewProjectionMatrix(float aspectRatio) const;
 };
 } // namespace raylidar::viewer

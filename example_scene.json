@@ -1,0 +1,17 @@
+{
+  "mesh": {
+    "path": "path/to/mesh.ply"
+  },
+  "camera": {
+    "initial_pose": {
+      "position": [32.0, -18.0, 14.0],
+      "look_at": [10.0, 0.0, 0.0]
+    }
+  },
+  "lidar": {
+    "initial_pose": {
+      "position": [10.0, 0.0, 1.8],
+      "yaw_deg": 0.0
+    }
+  }
+}

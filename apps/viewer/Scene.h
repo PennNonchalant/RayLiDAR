@@ -1,4 +1,5 @@
 #pragma once
+#include "Camera.h"
 #include "Lidar.h"
 #include "Mesh.h"
 
@@ -11,7 +12,7 @@ class Scene
 {
   public:
     [[nodiscard]]
-    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &meshPath);
+    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile);
 
     [[nodiscard]]
     const Mesh &Geometry() const noexcept
@@ -20,9 +21,9 @@ class Scene
     }
 
     [[nodiscard]]
-    float Radius() const noexcept
+    Camera InitialCamera() const noexcept
     {
-        return m_radius;
+        return m_initialCamera;
     }
 
     [[nodiscard]]
@@ -35,11 +36,11 @@ class Scene
     simulation::Transform LocalFromSensor() const;
 
   private:
-    Scene(const std::array<double, 3> &origin, float radius, Mesh mesh);
+    Scene(const std::array<double, 3> &origin, Mesh mesh, const Camera &initialCamera, const Lidar &lidar);
 
     std::array<double, 3> m_origin{};
-    float m_radius = 0.0f;
     Mesh m_mesh;
+    Camera m_initialCamera;
     Lidar m_lidar;
 };
 } // namespace raylidar::viewer

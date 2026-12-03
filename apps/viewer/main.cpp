@@ -5,10 +5,12 @@
 #include "vulkan/VulkanContext.h"
 
 #include <GLFW/glfw3.h>
-#include <glm/geometric.hpp>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -16,6 +18,8 @@
 #include <memory>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 
 namespace raylidar::viewer
 {
@@ -41,18 +45,28 @@ class GlfwSession
     GlfwSession &operator=(const GlfwSession &) = delete;
 };
 
-Camera MakeSceneCamera(float radius)
+std::filesystem::path ViewerShaderDirectory()
 {
-    const float distance = 2.9f * radius;
-    const auto forward = glm::normalize(glm::vec3{1.0f, 0.65f, -0.55f});
-
-    Camera camera;
-    camera.Position = -distance * forward;
-    camera.Yaw = std::atan2(forward.y, forward.x);
-    camera.Pitch = std::asin(forward.z);
-    camera.NearPlane = distance * 0.001f;
-    camera.FarPlane = distance + 1.1f * radius;
-    return camera;
+#ifdef _WIN32
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;)
+    {
+        const auto length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0)
+        {
+            throw std::system_error(static_cast<int>(GetLastError()), std::system_category(),
+                                    "Could not locate the Viewer executable");
+        }
+        if (length < buffer.size())
+        {
+            buffer.resize(length);
+            return std::filesystem::path(buffer).parent_path() / "shaders" / "viewer";
+        }
+        buffer.resize(2 * buffer.size());
+    }
+#else
+    return std::filesystem::read_symlink("/proc/self/exe").parent_path() / "shaders" / "viewer";
+#endif
 }
 
 void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
@@ -69,7 +83,7 @@ void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
     lidar.MoveForward(travel * metersPerSecond * deltaSeconds);
 }
 
-void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::path &shaderDirectory)
+void RunViewer(const std::filesystem::path &sceneFile)
 {
     const GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -103,10 +117,10 @@ void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::pat
     };
 
     const vulkan::VulkanContext context(description);
-    auto scene = Scene::Load(context, meshPath);
-    auto camera = MakeSceneCamera(scene.Radius());
+    auto scene = Scene::Load(context, sceneFile);
+    auto camera = scene.InitialCamera();
     CameraController cameraController;
-    Renderer renderer(context, shaderDirectory);
+    Renderer renderer(context, ViewerShaderDirectory());
     double previousTime = glfwGetTime();
     while (!glfwWindowShouldClose(window.get()))
     {
@@ -133,17 +147,21 @@ void RunViewer(const std::filesystem::path &meshPath, const std::filesystem::pat
 } // namespace
 } // namespace raylidar::viewer
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
-    if (argc != 3)
+    if (argc != 2)
     {
-        std::fprintf(stderr, "Usage: raylidar_viewer <mesh.ply> <shader_directory>\n");
+        std::fprintf(stderr, "Usage: raylidar_viewer <scene.json>\n");
         return 1;
     }
 
     try
     {
-        raylidar::viewer::RunViewer(argv[1], argv[2]);
+        raylidar::viewer::RunViewer(argv[1]);
         return 0;
     }
     catch (const std::exception &error)

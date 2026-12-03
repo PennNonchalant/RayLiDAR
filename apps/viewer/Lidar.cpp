@@ -4,7 +4,7 @@
 
 namespace raylidar::viewer
 {
-Lidar::Lidar(const std::array<double, 3> &worldPosition) noexcept
+Lidar::Lidar(const std::array<double, 3> &worldPosition, double yaw) noexcept
     : m_worldFromSensor{{
           {1.0, 0.0, 0.0, worldPosition[0]},
           {0.0, 1.0, 0.0, worldPosition[1]},
@@ -12,6 +12,7 @@ Lidar::Lidar(const std::array<double, 3> &worldPosition) noexcept
           {0.0, 0.0, 0.0, 1.0},
       }}
 {
+    Turn(yaw);
 }
 
 void Lidar::MoveForward(double meters) noexcept

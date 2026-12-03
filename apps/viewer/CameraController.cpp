@@ -45,9 +45,8 @@ void CameraController::Update(GLFWwindow &window, float deltaSeconds, Camera &ca
 
     const auto forward = static_cast<float>(glfwGetKey(&window, GLFW_KEY_W) - glfwGetKey(&window, GLFW_KEY_S));
     const auto strafe = static_cast<float>(glfwGetKey(&window, GLFW_KEY_D) - glfwGetKey(&window, GLFW_KEY_A));
-    const glm::vec3 right{std::sin(camera.Yaw), -std::cos(camera.Yaw), 0.0f};
     constexpr float metersPerSecond = 45.0f;
     const float movementScale = metersPerSecond * deltaSeconds / std::max(1.0f, std::hypot(forward, strafe));
-    camera.Position += (forward * camera.Forward() + strafe * right) * movementScale;
+    camera.Position += (forward * camera.Forward() + strafe * camera.Right()) * movementScale;
 }
 } // namespace raylidar::viewer
