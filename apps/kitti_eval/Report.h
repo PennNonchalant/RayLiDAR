@@ -1,7 +1,7 @@
 #pragma once
 
-#include "simulation/HybridScan.h"
 #include "simulation/KittiBundle.h"
+#include "simulation/LidarScanReadback.h"
 
 #include <array>
 #include <cstdint>
@@ -17,9 +17,9 @@ using TraceFrame = std::function<simulation::ScanResult(const simulation::Transf
 void EvaluateGtRays(const simulation::GtRays &gt, const simulation::ScanResult &result, std::string_view sceneName,
                     const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory);
 void PrintComparison(const simulation::GtRays &gt, const simulation::ScanResult &mesh,
-                     const simulation::ScanResult &gaussian, const simulation::HybridScanResult &hybrid,
+                     const simulation::ScanResult &gaussian, const simulation::ScanResult &hybrid,
                      std::span<const std::uint8_t> untrustedTriangles);
-void PrintHybridRouting(const simulation::GtRays &gt, const simulation::HybridScanResult &hybrid);
+void PrintHybridRouting(const simulation::GtRays &gt, const simulation::ScanResult &hybrid);
 void RunVelodyneScans(const simulation::LidarSensor &sensor, std::span<const simulation::VelodynePose> poses,
                       const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory,
                       std::string_view outputPrefix, std::span<const std::uint8_t> untrustedTriangles, bool gpuRayGen,

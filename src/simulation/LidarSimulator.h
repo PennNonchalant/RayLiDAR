@@ -13,14 +13,27 @@
 #include <optional>
 #include <span>
 
-namespace raylidar::rt
-{
-class MeshScene;
-class GaussianScene;
-} // namespace raylidar::rt
-
 namespace raylidar::simulation
 {
+class ScanScene;
+
+enum class ScanMode : std::uint8_t
+{
+    Mesh,
+    Gaussian,
+    Hybrid
+};
+
+enum class ScanTimestamp : std::uint32_t
+{
+    RayGenBegin,
+    RayGenEnd,
+    MeshTraceEnd,
+    GaussianTraceEnd,
+    HitCopyEnd,
+    Count
+};
+
 struct LidarTraceShaders
 {
     std::filesystem::path Mesh{};
@@ -71,33 +84,19 @@ class LidarSimulator
                                 const vulkan::Buffer *rayIndices = nullptr);
 
     [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::MeshScene &scene,
-                           const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps);
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                           const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold = 0.0f,
+                           std::size_t raysPerDispatch = 0, vk::QueryPool timestamps = {});
 
     [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::MeshScene &scene,
-                           const LidarSensor &sensor, const Transform &localFromSensor, vk::QueryPool timestamps = {});
-
-    [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
-                           const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                           std::size_t raysPerDispatch, vk::QueryPool timestamps);
-
-    [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
-                           const SensorRays &rays, float alphaThreshold, std::size_t raysPerDispatch = 0,
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                           const SensorRays &rays, float alphaThreshold = 0.0f, std::size_t raysPerDispatch = 0,
                            vk::QueryPool timestamps = {});
 
   private:
-    template <typename SceneType, typename Parameters, typename RecordRays>
-    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer, const SceneType &scene,
-                            const vulkan::Buffer &rays, const Parameters &parameters, vk::QueryPool timestamps,
-                            const RecordRays &recordRays, std::size_t raysPerDispatch = 0);
-
-    template <typename SceneType, typename Parameters>
-    GpuScanView RecordGeneratedScan(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer,
-                                    const SceneType &scene, const SensorRays &rays, const Parameters &parameters,
-                                    vk::QueryPool timestamps, std::size_t raysPerDispatch = 0);
+    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                            const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
+                            std::size_t raysPerDispatch, vk::QueryPool timestamps);
 
     const vulkan::VulkanContext &m_context;
     std::uint32_t m_maxRayCount = 0;

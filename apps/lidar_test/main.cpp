@@ -1,10 +1,10 @@
-#include "rt/ASBuilder.h"
 #include "rt/MeshScene.h"
 #include "simulation/GpuRayGenerator.h"
 #include "simulation/LidarScanReadback.h"
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
+#include "simulation/ScanScene.h"
 #include "simulation/TriangleTrust.h"
 #include "vulkan/Buffer.h"
 #include "vulkan/CommandContext.h"
@@ -203,22 +203,14 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     sceneDescription.Meshes = std::span(&mesh, 1);
     sceneDescription.Instances = std::span(&instance, 1);
 
-    raylidar::rt::MeshScene scene(context, sceneDescription);
-    {
-        raylidar::rt::ASBuilder builder(context);
-        raylidar::vulkan::CommandContext buildCommands(context);
-        scene.RecordBuild(buildCommands.Begin(), builder);
-        buildCommands.End();
-        buildCommands.SubmitAndWait();
-        scene.ReleaseUploadResources();
-    }
+    const sim::ScanScene scene(context, {.Mesh = sceneDescription});
 
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto rays = sensor.GenerateRays(sim::kIdentityTransform);
 
     sim::LidarSimulator recorder(context, {.Mesh = shaderPath}, sensor.RayCount());
     sim::LidarScanReadback simulator(context, recorder);
-    const auto result = simulator.Scan(scene, rays);
+    const auto result = simulator.Scan(scene, sim::ScanMode::Mesh, rays);
 
     const auto checkWall = [&rays, &sensor](const sim::ScanResult &scan, std::string_view name) {
         std::size_t expectedHits = 0;
@@ -270,7 +262,7 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     if (!rayGenShaderPath.empty())
     {
         simulator.EnableGpuRayGeneration(rayGenShaderPath, sensor);
-        const auto gpuResult = simulator.Scan(scene, sensor, sim::kIdentityTransform);
+        const auto gpuResult = simulator.Scan(scene, sim::ScanMode::Mesh, {sensor, sim::kIdentityTransform});
         checkWall(gpuResult, "GPU rays");
 
         // Points are rebuilt on the CPU for GPU rays; they must land on the wall like the CPU-ray points.

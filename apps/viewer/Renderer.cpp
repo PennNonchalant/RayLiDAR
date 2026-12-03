@@ -213,11 +213,8 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     {
         const auto &request = *m_scanRequest;
         const auto &geometry = scene.ScanGeometry();
-        const auto result =
-            request.Mode == ScanMode::Mesh
-                ? m_simulator.RecordScan(m_commandBuffer, *geometry.Mesh(), m_scanSensor, request.LocalFromSensor)
-                : m_simulator.RecordScan(m_commandBuffer, *geometry.Gaussians(),
-                                         {m_scanSensor, request.LocalFromSensor}, kGaussianAlphaThreshold);
+        const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode,
+                                                   {m_scanSensor, request.LocalFromSensor}, kGaussianAlphaThreshold);
         const auto &sensor = m_scanSensor.Description();
         scan.emplace(ScanFrame{result, request.Mode, sensor.BeamCount, sensor.AzimuthCount, request.LocalFromSensor});
         vulkan::RecordMemoryBarrier(

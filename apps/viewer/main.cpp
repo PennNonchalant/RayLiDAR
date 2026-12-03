@@ -11,6 +11,8 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -123,10 +125,12 @@ void RunViewer(const std::filesystem::path &sceneFile)
     CameraController cameraController;
     Renderer renderer(context, shaderDirectory, scene);
     const bool hasGaussians = scene.ScanGeometry().Gaussians() != nullptr;
+    constexpr std::array scanModeNames{"Mesh", "Gaussian", "Hybrid"};
     auto scanMode = ScanMode::Mesh;
     double previousTime = glfwGetTime();
     bool scanKeyDown = false;
-    std::puts(hasGaussians ? "Press 1 for Mesh, 2 for Gaussian, and R to scan." : "Press R to scan the mesh.");
+    std::puts(hasGaussians ? "Press 1 for Mesh, 2 for Gaussian, 3 for Hybrid, and R to scan."
+                           : "Press R to scan the mesh.");
     while (!glfwWindowShouldClose(window.get()))
     {
         const double now = glfwGetTime();
@@ -153,6 +157,10 @@ void RunViewer(const std::filesystem::path &sceneFile)
         {
             scanMode = ScanMode::Gaussian;
         }
+        else if (hasGaussians && glfwGetKey(window.get(), GLFW_KEY_3) == GLFW_PRESS)
+        {
+            scanMode = ScanMode::Hybrid;
+        }
         const bool scanKeyPressed = glfwGetKey(window.get(), GLFW_KEY_R) == GLFW_PRESS;
         if (scanKeyPressed && !scanKeyDown)
         {
@@ -162,7 +170,7 @@ void RunViewer(const std::filesystem::path &sceneFile)
         if (renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene))
         {
             const auto &scan = *renderer.LatestScan();
-            std::printf("%s scan submitted (%u x %u, %u rays).\n", scan.Mode == ScanMode::Mesh ? "Mesh" : "Gaussian",
+            std::printf("%s scan submitted (%u x %u, %u rays).\n", scanModeNames[static_cast<std::size_t>(scan.Mode)],
                         scan.BeamCount, scan.AzimuthCount, scan.Scan.RayCount);
             std::fflush(stdout);
         }

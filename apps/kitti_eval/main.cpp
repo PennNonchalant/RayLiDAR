@@ -83,7 +83,7 @@ void PrintUsage(std::ostream &out)
         << "  --gaussian-morton <cpu|gpu>    grouped BLAS Morton encoding and sort (default gpu when supported)\n"
         << "                                 gpu requires GPU proxies, single skips Morton\n"
         << "  --gaussian-chunk-size <log2>    0 for no user limit (default), positive log2 for 2^log2 rays\n"
-        << "                                 per Gaussian-only dispatch or CPU Hybrid chunk\n"
+        << "                                 per GPU dispatch window over the original ray indices\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
         << "  --tmax-bound <on|off>           toggle all dynamic TMax bounds (default on, off overrides alpha flags)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
@@ -214,16 +214,12 @@ void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &o
               << "Gaussian trace:     K=" << trace.HitBatchSize << ", TMax bound=" << (trace.TMaxBound ? "on" : "off")
               << ", candidate alpha bound=" << (trace.TMaxBound && trace.CandidateAlphaBound ? "on" : "off")
               << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n';
-    if (options.RunMode != Mode::Hybrid)
-    {
-        std::cout << "Gaussian-only rays per dispatch: "
-                  << (options.GaussianChunkSize == 0 ? "device limit" : std::to_string(options.GaussianChunkSize))
-                  << " (one submission per scan)\n";
-    }
+    std::cout << "Gaussian ray indices per dispatch window: "
+              << (options.GaussianChunkSize == 0 ? "device limit" : std::to_string(options.GaussianChunkSize))
+              << " (one submission per scan)\n";
     if (options.RunMode == Mode::Hybrid || options.RunMode == Mode::Compare)
     {
-        std::cout << "CPU Hybrid Gaussian chunk size: "
-                  << (options.GaussianChunkSize == 0 ? "all" : std::to_string(options.GaussianChunkSize)) << '\n';
+        std::cout << "Hybrid: GPU mesh-miss routing within the original ray windows\n";
     }
 }
 
@@ -322,36 +318,20 @@ void RunEvaluation(const Options &options)
     }
     const auto buildStart = Clock::now();
     const sim::ScanScene scene(context, sceneDescription);
-    const auto *meshScene = scene.Mesh();
-    const auto *gaussianScene = scene.Gaussians();
-
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto capacity = static_cast<std::uint32_t>(std::max<std::size_t>(gt.Rays.size(), sensor.RayCount()));
     const auto &firstShader = useMesh ? options.MeshShader : options.GaussianShader;
     const auto rayGenShader = firstShader.parent_path() / "LidarRayGen.spv";
-    std::optional<sim::LidarSimulator> meshRecorder;
-    std::optional<sim::LidarSimulator> gaussianRecorder;
-    std::optional<sim::LidarScanReadback> meshSimulator;
-    std::optional<sim::LidarScanReadback> gaussianSimulator;
-    if (meshScene)
-    {
-        meshRecorder.emplace(context, sim::LidarTraceShaders{.Mesh = options.MeshShader}, capacity);
-        meshSimulator.emplace(context, *meshRecorder);
-        if (options.GpuRayGen)
-        {
-            meshSimulator->EnableGpuRayGeneration(rayGenShader, sensor);
-        }
-    }
-    if (gaussianScene)
-    {
-        gaussianRecorder.emplace(context, sim::LidarTraceShaders{.Gaussian = options.GaussianShader}, capacity,
+    sim::LidarSimulator recorder(context, {.Mesh = options.MeshShader, .Gaussian = options.GaussianShader}, capacity,
                                  options.GaussianOptions);
-        gaussianSimulator.emplace(context, *gaussianRecorder);
-        if (options.GpuRayGen)
-        {
-            gaussianSimulator->EnableGpuRayGeneration(rayGenShader, sensor);
-        }
-        PrintGaussianConfiguration(*gaussianScene, options, gpuMorton);
+    sim::LidarScanReadback simulator(context, recorder);
+    if (options.GpuRayGen)
+    {
+        simulator.EnableGpuRayGeneration(rayGenShader, sensor);
+    }
+    if (useGaussian)
+    {
+        PrintGaussianConfiguration(*scene.Gaussians(), options, gpuMorton);
     }
     const auto buildMs = std::chrono::duration<double, std::milli>(Clock::now() - buildStart).count();
     std::cout << "Scene AS build: " << scene.AsBuildMilliseconds() << " ms\n"
@@ -362,77 +342,65 @@ void RunEvaluation(const Options &options)
         fs::create_directories(options.OutputDirectory);
     }
 
-    std::optional<sim::HybridScanner> hybrid;
-    if (meshSimulator && gaussianSimulator)
-    {
-        hybrid.emplace(*meshSimulator, *gaussianSimulator, options.GaussianChunkSize);
-    }
-
-    const auto traceMesh = [&](std::span<const rt::Ray> rays) { return meshSimulator->Scan(*meshScene, rays); };
-    const auto traceGaussian = [&](std::span<const rt::Ray> rays) {
-        return gaussianSimulator->Scan(*gaussianScene, rays, options.AlphaThreshold, options.GaussianChunkSize);
-    };
-    const auto traceHybrid = [&](std::span<const rt::Ray> rays) {
-        return hybrid->Scan(*meshScene, *gaussianScene, rays, options.AlphaThreshold);
+    const auto trace = [&](sim::ScanMode mode, std::span<const rt::Ray> rays) {
+        return simulator.Scan(scene, mode, rays, options.AlphaThreshold, options.GaussianChunkSize);
     };
 
     if (compare)
     {
-        const auto meshResult = traceMesh(gt.Rays);
-        const auto gaussianResult = traceGaussian(gt.Rays);
-        const auto hybridResult = traceHybrid(gt.Rays);
+        const auto meshResult = trace(sim::ScanMode::Mesh, gt.Rays);
+        const auto gaussianResult = trace(sim::ScanMode::Gaussian, gt.Rays);
+        const auto hybridResult = trace(sim::ScanMode::Hybrid, gt.Rays);
         kitti::PrintComparison(gt, meshResult, gaussianResult, hybridResult, trust.Untrusted);
     }
     else if (options.RunMode == Mode::Hybrid)
     {
-        const auto result = traceHybrid(gt.Rays);
-        kitti::EvaluateGtRays(gt, result.Result, "Hybrid", origin, options.OutputDirectory);
+        const auto result = trace(sim::ScanMode::Hybrid, gt.Rays);
+        kitti::EvaluateGtRays(gt, result, "Hybrid", origin, options.OutputDirectory);
         kitti::PrintHybridRouting(gt, result);
     }
     else
     {
-        const auto result = useMesh ? traceMesh(gt.Rays) : traceGaussian(gt.Rays);
+        const auto result = trace(useMesh ? sim::ScanMode::Mesh : sim::ScanMode::Gaussian, gt.Rays);
         kitti::EvaluateGtRays(gt, result, useMesh ? "Mesh" : "2D Gaussian", origin, options.OutputDirectory);
     }
 
-    const auto runSweeps = [&](std::string_view label, std::string_view prefix, const kitti::TraceFrame &trace) {
+    const auto runSweeps = [&](sim::ScanMode mode, std::string_view label, std::string_view prefix) {
+        std::size_t routedRays = 0;
+        const auto traceSweep = [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
+            auto result = options.GpuRayGen ? simulator.Scan(scene, mode, {sensor, sensorToWorld},
+                                                             options.AlphaThreshold, options.GaussianChunkSize)
+                                            : trace(mode, rays);
+            if (mode == sim::ScanMode::Hybrid)
+            {
+                const auto meshHits = std::ranges::count(result.Hits, rt::HitSource::Mesh, &rt::Hit::Source);
+                routedRays += result.Hits.size() - static_cast<std::size_t>(meshHits);
+            }
+            return result;
+        };
         std::cout << "\n--- " << label << " ---\n";
         kitti::RunVelodyneScans(sensor, poses, origin, options.OutputDirectory, prefix, trust.Untrusted,
-                                options.GpuRayGen, trace);
+                                options.GpuRayGen, traceSweep);
+        if (mode == sim::ScanMode::Hybrid)
+        {
+            const auto rayCount = static_cast<double>(poses.size()) * sensor.RayCount();
+            std::cout << "Hybrid HDL-64E: " << 100.0 * static_cast<double>(routedRays) / rayCount
+                      << " % of rays sent to Gaussian\n";
+        }
     };
 
     if (compare || options.RunMode == Mode::Mesh)
     {
-        runSweeps("Mesh only", compare ? "mesh_" : (options.GpuRayGen ? "velodyne_gpu_" : "velodyne_"),
-                  [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-                      return options.GpuRayGen ? meshSimulator->Scan(*meshScene, sensor, sensorToWorld)
-                                               : traceMesh(rays);
-                  });
+        runSweeps(sim::ScanMode::Mesh, "Mesh only",
+                  compare ? "mesh_" : (options.GpuRayGen ? "velodyne_gpu_" : "velodyne_"));
     }
     if (compare || options.RunMode == Mode::Gaussian)
     {
-        runSweeps("Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_",
-                  [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-                      return options.GpuRayGen
-                                 ? gaussianSimulator->Scan(*gaussianScene, {sensor, sensorToWorld},
-                                                           options.AlphaThreshold, options.GaussianChunkSize)
-                                 : traceGaussian(rays);
-                  });
+        runSweeps(sim::ScanMode::Gaussian, "Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_");
     }
-    if (hybrid)
+    if (useMesh && useGaussian)
     {
-        std::size_t routedRays = 0;
-        runSweeps("Hybrid", "hybrid_", [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
-            auto result = options.GpuRayGen
-                              ? hybrid->Scan(*meshScene, *gaussianScene, sensor, sensorToWorld, options.AlphaThreshold)
-                              : traceHybrid(rays);
-            routedRays += result.RaysSentToGaussian;
-            return std::move(result.Result);
-        });
-
-        const auto rayCount = static_cast<double>(poses.size()) * sensor.RayCount();
-        std::cout << "Hybrid HDL-64E: " << 100.0 * static_cast<double>(routedRays) / rayCount
-                  << " % of rays sent to Gaussian\n";
+        runSweeps(sim::ScanMode::Hybrid, "Hybrid", "hybrid_");
     }
 
     if (!options.OutputDirectory.empty())

@@ -29,6 +29,7 @@ struct GaussianTraceParameters
     float SigmaCutoff = 0.0f;
     float AlphaThreshold = 0.0f;
     std::uint32_t FirstRay = 0;
+    std::uint32_t MeshMissesOnly = 0;
 };
 
 enum class RayQueryMode

@@ -2,7 +2,6 @@
 
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
-#include "simulation/HybridScan.h"
 #include "simulation/KittiBundle.h"
 #include "simulation/LidarFrame.h"
 #include "simulation/LidarScanReadback.h"
@@ -232,8 +231,8 @@ GeneratedRays GenerateRays(const simulation::LidarSensor &sensor, const simulati
 class MeshBackend final : public ScanBackend
 {
   public:
-    MeshBackend(const vulkan::VulkanContext &context, const rt::MeshScene &scene, const simulation::LidarSensor &sensor,
-                const ShaderPaths &shaders)
+    MeshBackend(const vulkan::VulkanContext &context, const simulation::ScanScene &scene,
+                const simulation::LidarSensor &sensor, const ShaderPaths &shaders)
         : m_scene(scene), m_sensor(sensor), m_recorder(context, {.Mesh = shaders.MeshTrace}, sensor.RayCount()),
           m_simulator(context, m_recorder)
     {
@@ -249,13 +248,13 @@ class MeshBackend final : public ScanBackend
         BackendScan scan;
         if (m_gpuRayGeneration)
         {
-            scan.Result = m_simulator.Scan(m_scene, m_sensor, sensorToWorld);
+            scan.Result = m_simulator.Scan(m_scene, simulation::ScanMode::Mesh, {m_sensor, sensorToWorld});
         }
         else
         {
             const auto generated = GenerateRays(m_sensor, sensorToWorld);
             scan.GenerateMilliseconds = generated.Milliseconds;
-            scan.Result = m_simulator.Scan(m_scene, generated.Rays);
+            scan.Result = m_simulator.Scan(m_scene, simulation::ScanMode::Mesh, generated.Rays);
         }
         return scan;
     }
@@ -266,7 +265,7 @@ class MeshBackend final : public ScanBackend
     }
 
   private:
-    const rt::MeshScene &m_scene;
+    const simulation::ScanScene &m_scene;
     const simulation::LidarSensor &m_sensor;
     simulation::LidarSimulator m_recorder;
     simulation::LidarScanReadback m_simulator;
@@ -276,7 +275,7 @@ class MeshBackend final : public ScanBackend
 class GaussianBackend final : public ScanBackend
 {
   public:
-    GaussianBackend(const vulkan::VulkanContext &context, const rt::GaussianScene &scene,
+    GaussianBackend(const vulkan::VulkanContext &context, const simulation::ScanScene &scene,
                     const simulation::LidarSensor &sensor, const ShaderPaths &shaders, float alphaThreshold)
         : m_scene(scene), m_sensor(sensor), m_recorder(context, {.Gaussian = shaders.GaussianTrace}, sensor.RayCount()),
           m_simulator(context, m_recorder), m_alphaThreshold(alphaThreshold)
@@ -289,54 +288,45 @@ class GaussianBackend final : public ScanBackend
 
         BackendScan scan;
         scan.GenerateMilliseconds = generated.Milliseconds;
-        scan.Result = m_simulator.Scan(m_scene, generated.Rays, m_alphaThreshold, kGaussianRaysPerChunk);
+        scan.Result = m_simulator.Scan(m_scene, simulation::ScanMode::Gaussian, generated.Rays, m_alphaThreshold,
+                                       kGaussianRaysPerChunk);
         return scan;
     }
 
   private:
-    const rt::GaussianScene &m_scene;
+    const simulation::ScanScene &m_scene;
     const simulation::LidarSensor &m_sensor;
     simulation::LidarSimulator m_recorder;
     simulation::LidarScanReadback m_simulator;
     float m_alphaThreshold;
 };
 
-// Mesh first; only the rays that miss the mesh go to the Gaussians (see HybridScanner for why untrusted triangles
-// are not re-routed).
 class HybridBackend final : public ScanBackend
 {
   public:
-    HybridBackend(const vulkan::VulkanContext &context, const rt::MeshScene &meshScene,
-                  const rt::GaussianScene &gaussianScene, const simulation::LidarSensor &sensor,
-                  const ShaderPaths &shaders, float alphaThreshold)
-        : m_meshScene(meshScene), m_gaussianScene(gaussianScene), m_sensor(sensor),
-          m_meshRecorder(context, {.Mesh = shaders.MeshTrace}, sensor.RayCount()),
-          m_gaussianRecorder(context, {.Gaussian = shaders.GaussianTrace}, sensor.RayCount()),
-          m_meshSimulator(context, m_meshRecorder), m_gaussianSimulator(context, m_gaussianRecorder),
-          m_scanner(m_meshSimulator, m_gaussianSimulator, kGaussianRaysPerChunk), m_alphaThreshold(alphaThreshold)
+    HybridBackend(const vulkan::VulkanContext &context, const simulation::ScanScene &scene,
+                  const simulation::LidarSensor &sensor, const ShaderPaths &shaders, float alphaThreshold)
+        : m_scene(scene), m_sensor(sensor),
+          m_recorder(context, {.Mesh = shaders.MeshTrace, .Gaussian = shaders.GaussianTrace}, sensor.RayCount()),
+          m_simulator(context, m_recorder), m_alphaThreshold(alphaThreshold)
     {
     }
 
     BackendScan Scan(const simulation::Transform &sensorToWorld) override
     {
         const auto generated = GenerateRays(m_sensor, sensorToWorld);
-        auto hybrid = m_scanner.Scan(m_meshScene, m_gaussianScene, generated.Rays, m_alphaThreshold);
-
         BackendScan scan;
         scan.GenerateMilliseconds = generated.Milliseconds;
-        scan.Result = std::move(hybrid.Result);
+        scan.Result = m_simulator.Scan(m_scene, simulation::ScanMode::Hybrid, generated.Rays, m_alphaThreshold,
+                                       kGaussianRaysPerChunk);
         return scan;
     }
 
   private:
-    const rt::MeshScene &m_meshScene;
-    const rt::GaussianScene &m_gaussianScene;
+    const simulation::ScanScene &m_scene;
     const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_meshRecorder;
-    simulation::LidarSimulator m_gaussianRecorder;
-    simulation::LidarScanReadback m_meshSimulator;
-    simulation::LidarScanReadback m_gaussianSimulator;
-    simulation::HybridScanner m_scanner; // refers to both simulators above, so it is declared after them
+    simulation::LidarSimulator m_recorder;
+    simulation::LidarScanReadback m_simulator;
     float m_alphaThreshold;
 };
 
@@ -346,14 +336,13 @@ std::unique_ptr<ScanBackend> CreateBackend(SceneMode mode, const vulkan::VulkanC
 {
     if (mode == SceneMode::Mesh)
     {
-        return std::make_unique<MeshBackend>(context, *scene.Mesh(), sensor, shaders);
+        return std::make_unique<MeshBackend>(context, scene, sensor, shaders);
     }
     if (mode == SceneMode::Gaussian)
     {
-        return std::make_unique<GaussianBackend>(context, *scene.Gaussians(), sensor, shaders, gaussian.AlphaThreshold);
+        return std::make_unique<GaussianBackend>(context, scene, sensor, shaders, gaussian.AlphaThreshold);
     }
-    return std::make_unique<HybridBackend>(context, *scene.Mesh(), *scene.Gaussians(), sensor, shaders,
-                                           gaussian.AlphaThreshold);
+    return std::make_unique<HybridBackend>(context, scene, sensor, shaders, gaussian.AlphaThreshold);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

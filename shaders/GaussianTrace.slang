@@ -20,6 +20,7 @@ struct GaussianTraceParameters
     float SigmaCutoff;
     float AlphaThreshold;
     uint FirstRay;
+    uint MeshMissesOnly;
 };
 
 [[vk::binding(0, 0)]]
@@ -86,6 +87,11 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     uint index = parameters.FirstRay + id.x;
+    if (parameters.MeshMissesOnly != 0u && hits[index].Source == HitSource.Mesh)
+    {
+        return;
+    }
+
     Ray ray = rays[index];
     RayDesc desc;
     desc.Origin = ray.Origin;

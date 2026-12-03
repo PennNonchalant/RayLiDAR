@@ -16,11 +16,7 @@ namespace raylidar::viewer
 struct Camera;
 class Scene;
 
-enum class ScanMode : std::uint8_t
-{
-    Mesh,
-    Gaussian
-};
+using simulation::ScanMode;
 
 struct ScanFrame
 {

@@ -18,6 +18,8 @@ struct ScanTimings
     double Upload = 0.0;
     double RayGen = 0.0;
     double Trace = 0.0;
+    double MeshTrace = 0.0;
+    double GaussianTrace = 0.0;
     double CopyHits = 0.0;
     double SubmitWait = 0.0;
     double Readback = 0.0;
@@ -42,29 +44,18 @@ class LidarScanReadback
     void EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor);
 
     [[nodiscard]]
-    ScanResult Scan(const rt::MeshScene &scene, std::span<const rt::Ray> rays);
-
-    [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold,
+    ScanResult Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays, float alphaThreshold = 0.0f,
                     std::size_t raysPerDispatch = 0);
 
     [[nodiscard]]
-    ScanResult Scan(const rt::MeshScene &scene, const LidarSensor &sensor, const Transform &localFromSensor);
-
-    [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, const SensorRays &rays, float alphaThreshold,
+    ScanResult Scan(const ScanScene &scene, ScanMode mode, const SensorRays &rays, float alphaThreshold = 0.0f,
                     std::size_t raysPerDispatch = 0);
 
   private:
-    template <typename RecordScan> ScanResult ScanRays(const RecordScan &recordScan);
-
-    template <typename RecordScan>
-    ScanResult ScanUploadedRays(std::span<const rt::Ray> rays, const RecordScan &recordScan);
-
-    template <typename RecordScan> ScanResult ScanGeneratedRays(const SensorRays &rays, const RecordScan &recordScan);
+    template <typename RecordScan> ScanResult ScanRays(ScanMode mode, const RecordScan &recordScan);
 
     [[nodiscard]]
-    ScanResult ReadScanResult(std::uint32_t rayCount) const;
+    ScanResult ReadScanResult(std::uint32_t rayCount, ScanMode mode) const;
 
     LidarSimulator &m_simulator;
     double m_timestampPeriod = 0.0;

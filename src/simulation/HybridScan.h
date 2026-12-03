@@ -7,12 +7,6 @@
 #include <cstdint>
 #include <span>
 
-namespace raylidar::rt
-{
-class GaussianScene;
-class MeshScene;
-} // namespace raylidar::rt
-
 namespace raylidar::simulation
 {
 struct HybridScanResult
@@ -42,14 +36,12 @@ class HybridScanner
     // Measured on KITTI-360 4615-4674: routing untrusted triangles (TriangleTrust.h) made accuracy worse, because the
     // Gaussians are wrong in the same places as the mesh. The default routes only mesh misses.
     [[nodiscard]]
-    HybridScanResult Scan(const rt::MeshScene &meshScene, const rt::GaussianScene &gaussianScene,
-                          std::span<const rt::Ray> rays, float alphaThreshold,
+    HybridScanResult Scan(const ScanScene &scene, std::span<const rt::Ray> rays, float alphaThreshold,
                           std::span<const std::uint8_t> untrustedTriangles = {});
 
     [[nodiscard]]
-    HybridScanResult Scan(const rt::MeshScene &meshScene, const rt::GaussianScene &gaussianScene,
-                          const LidarSensor &sensor, const Transform &sensorToWorld, float alphaThreshold,
-                          std::span<const std::uint8_t> untrustedTriangles = {});
+    HybridScanResult Scan(const ScanScene &scene, const LidarSensor &sensor, const Transform &sensorToWorld,
+                          float alphaThreshold, std::span<const std::uint8_t> untrustedTriangles = {});
 
   private:
     LidarScanReadback &m_meshSimulator;
