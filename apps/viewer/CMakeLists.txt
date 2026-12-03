@@ -32,7 +32,7 @@ add_dependencies(raylidar_viewer raylidar_viewer_shaders raylidar_shaders)
 
 if(viewer_multi_config)
     set(viewer_scan_shaders)
-    foreach(shader IN ITEMS LidarRayGen.spv LidarTrace.spv)
+    foreach(shader IN ITEMS LidarRayGen.spv LidarTrace.spv GaussianProxy.spv GaussianTrace.spv)
         set(source "${SHADER_BINARY_DIR}/${shader}")
         set(output "${viewer_runtime_directory}/shaders/${shader}")
         add_custom_command(

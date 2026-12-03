@@ -234,7 +234,7 @@ class MeshBackend final : public ScanBackend
   public:
     MeshBackend(const vulkan::VulkanContext &context, const rt::MeshScene &scene, const simulation::LidarSensor &sensor,
                 const ShaderPaths &shaders)
-        : m_scene(scene), m_sensor(sensor), m_recorder(context, shaders.MeshTrace, sensor.RayCount()),
+        : m_scene(scene), m_sensor(sensor), m_recorder(context, {.Mesh = shaders.MeshTrace}, sensor.RayCount()),
           m_simulator(context, m_recorder)
     {
         if (!shaders.RayGen.empty())
@@ -278,8 +278,7 @@ class GaussianBackend final : public ScanBackend
   public:
     GaussianBackend(const vulkan::VulkanContext &context, const rt::GaussianScene &scene,
                     const simulation::LidarSensor &sensor, const ShaderPaths &shaders, float alphaThreshold)
-        : m_scene(scene), m_sensor(sensor),
-          m_recorder(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
+        : m_scene(scene), m_sensor(sensor), m_recorder(context, {.Gaussian = shaders.GaussianTrace}, sensor.RayCount()),
           m_simulator(context, m_recorder), m_alphaThreshold(alphaThreshold)
     {
     }
@@ -290,8 +289,7 @@ class GaussianBackend final : public ScanBackend
 
         BackendScan scan;
         scan.GenerateMilliseconds = generated.Milliseconds;
-        scan.Result =
-            simulation::ScanGaussians(m_simulator, m_scene, generated.Rays, m_alphaThreshold, kGaussianRaysPerChunk);
+        scan.Result = m_simulator.Scan(m_scene, generated.Rays, m_alphaThreshold, kGaussianRaysPerChunk);
         return scan;
     }
 
@@ -312,8 +310,8 @@ class HybridBackend final : public ScanBackend
                   const rt::GaussianScene &gaussianScene, const simulation::LidarSensor &sensor,
                   const ShaderPaths &shaders, float alphaThreshold)
         : m_meshScene(meshScene), m_gaussianScene(gaussianScene), m_sensor(sensor),
-          m_meshRecorder(context, shaders.MeshTrace, sensor.RayCount()),
-          m_gaussianRecorder(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
+          m_meshRecorder(context, {.Mesh = shaders.MeshTrace}, sensor.RayCount()),
+          m_gaussianRecorder(context, {.Gaussian = shaders.GaussianTrace}, sensor.RayCount()),
           m_meshSimulator(context, m_meshRecorder), m_gaussianSimulator(context, m_gaussianRecorder),
           m_scanner(m_meshSimulator, m_gaussianSimulator, kGaussianRaysPerChunk), m_alphaThreshold(alphaThreshold)
     {

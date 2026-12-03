@@ -19,6 +19,7 @@ struct GaussianTraceParameters
     uint GaussianIndexStride;
     float SigmaCutoff;
     float AlphaThreshold;
+    uint FirstRay;
 };
 
 [[vk::binding(0, 0)]]
@@ -79,12 +80,12 @@ float CumulativeAlphaBound(GaussianCandidate candidates[kHitBatchSize], uint can
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint index = id.x;
-    if (index >= parameters.RayCount)
+    if (id.x >= parameters.RayCount)
     {
         return;
     }
 
+    uint index = parameters.FirstRay + id.x;
     Ray ray = rays[index];
     RayDesc desc;
     desc.Origin = ray.Origin;

@@ -216,7 +216,7 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto rays = sensor.GenerateRays(sim::kIdentityTransform);
 
-    sim::LidarSimulator recorder(context, shaderPath, sensor.RayCount());
+    sim::LidarSimulator recorder(context, {.Mesh = shaderPath}, sensor.RayCount());
     sim::LidarScanReadback simulator(context, recorder);
     const auto result = simulator.Scan(scene, rays);
 

@@ -117,13 +117,16 @@ void RunViewer(const std::filesystem::path &sceneFile)
     };
 
     const vulkan::VulkanContext context(description);
-    auto scene = Scene::Load(context, sceneFile);
+    const auto shaderDirectory = ViewerShaderDirectory();
+    auto scene = Scene::Load(context, sceneFile, shaderDirectory);
     auto camera = scene.InitialCamera();
     CameraController cameraController;
-    Renderer renderer(context, ViewerShaderDirectory());
+    Renderer renderer(context, shaderDirectory, scene);
+    const bool hasGaussians = scene.ScanGeometry().Gaussians() != nullptr;
+    auto scanMode = ScanMode::Mesh;
     double previousTime = glfwGetTime();
     bool scanKeyDown = false;
-    std::puts("Press R to scan the mesh.");
+    std::puts(hasGaussians ? "Press 1 for Mesh, 2 for Gaussian, and R to scan." : "Press R to scan the mesh.");
     while (!glfwWindowShouldClose(window.get()))
     {
         const double now = glfwGetTime();
@@ -142,17 +145,25 @@ void RunViewer(const std::filesystem::path &sceneFile)
         }
 
         UpdateLidar(*window, deltaSeconds, scene.Sensor());
+        if (glfwGetKey(window.get(), GLFW_KEY_1) == GLFW_PRESS)
+        {
+            scanMode = ScanMode::Mesh;
+        }
+        else if (hasGaussians && glfwGetKey(window.get(), GLFW_KEY_2) == GLFW_PRESS)
+        {
+            scanMode = ScanMode::Gaussian;
+        }
         const bool scanKeyPressed = glfwGetKey(window.get(), GLFW_KEY_R) == GLFW_PRESS;
         if (scanKeyPressed && !scanKeyDown)
         {
-            renderer.RequestScan(scene.LocalFromSensor());
+            renderer.RequestScan(scanMode, scene.LocalFromSensor());
         }
         scanKeyDown = scanKeyPressed;
         if (renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, scene))
         {
             const auto &scan = *renderer.LatestScan();
-            std::printf("Mesh scan submitted (%u x %u, %u rays).\n", scan.BeamCount, scan.AzimuthCount,
-                        scan.Scan.RayCount);
+            std::printf("%s scan submitted (%u x %u, %u rays).\n", scan.Mode == ScanMode::Mesh ? "Mesh" : "Gaussian",
+                        scan.BeamCount, scan.AzimuthCount, scan.Scan.RayCount);
             std::fflush(stdout);
         }
         glfwPollEvents();

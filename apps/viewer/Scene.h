@@ -13,7 +13,8 @@ class Scene
 {
   public:
     [[nodiscard]]
-    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile);
+    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile,
+                      const std::filesystem::path &shaderDirectory);
 
     [[nodiscard]]
     const Mesh &Geometry() const noexcept

@@ -28,14 +28,6 @@ struct HybridScanResult
     double GaussianMilliseconds = 0.0; // CPU wall time of the Gaussian pass
 };
 
-[[nodiscard]]
-ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
-                         float alphaThreshold, std::size_t raysPerChunk = 0);
-
-[[nodiscard]]
-ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
-                         float alphaThreshold, std::size_t raysPerChunk = 0);
-
 // Ground-truth-free hybrid routing.
 // Every ray is traced against the mesh first: the mesh is the most accurate where it exists and is ~1000x cheaper.
 // A ray goes to the 2D Gaussians only when the mesh gives no answer (a hole), or when it hits a triangle flagged as

@@ -1,7 +1,10 @@
 #include "LidarSimulator.h"
 
 #include "rt/GaussianScene.h"
+#include "vulkan/Shader.h"
 #include "vulkan/Synchronization.h"
+
+#include <type_traits>
 
 namespace raylidar::simulation
 {
@@ -25,14 +28,21 @@ void WriteTimestamp(const vk::raii::CommandBuffer &commands, vk::QueryPool times
 }
 } // namespace
 
-LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const std::filesystem::path &traceShaderPath,
-                               std::uint32_t maxRayCount, rt::RayQueryMode mode,
-                               rt::GaussianTraceOptions gaussianOptions)
-    : m_context(context), m_maxRayCount(maxRayCount), m_shader(context, traceShaderPath),
-      m_tracer(context, m_shader, mode, gaussianOptions),
+LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const LidarTraceShaders &shaders,
+                               std::uint32_t maxRayCount, rt::GaussianTraceOptions gaussianOptions)
+    : m_context(context), m_maxRayCount(maxRayCount),
       m_hitBuffer(context, {maxRayCount * sizeof(rt::Hit),
                             vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc})
 {
+    if (!shaders.Mesh.empty())
+    {
+        m_meshTracer.emplace(context, vulkan::Shader(context, shaders.Mesh));
+    }
+    if (!shaders.Gaussian.empty())
+    {
+        m_gaussianTracer.emplace(context, vulkan::Shader(context, shaders.Gaussian), rt::RayQueryMode::Gaussian,
+                                 gaussianOptions);
+    }
 }
 
 void LidarSimulator::EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor,
@@ -45,59 +55,74 @@ void LidarSimulator::EnableGpuRayGeneration(const std::filesystem::path &rayGenS
 }
 
 template <typename SceneType, typename Parameters, typename RecordRays>
-GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands, const SceneType &scene,
-                                        const vulkan::Buffer &rays, const Parameters &parameters,
-                                        vk::QueryPool timestamps, const RecordRays &recordRays)
+GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer,
+                                        const SceneType &scene, const vulkan::Buffer &rays,
+                                        const Parameters &parameters, vk::QueryPool timestamps,
+                                        const RecordRays &recordRays, std::size_t raysPerDispatch)
 {
-    m_tracer.SetResources(scene, rays, m_hitBuffer);
+    tracer.SetResources(scene, rays, m_hitBuffer);
     WriteTimestamp(commands, timestamps, 0);
     recordRays();
     WriteTimestamp(commands, timestamps, 1);
-    m_tracer.RecordTrace(commands, parameters);
+    if constexpr (std::is_same_v<Parameters, rt::GaussianTraceParameters>)
+    {
+        tracer.RecordTrace(commands, parameters, raysPerDispatch);
+    }
+    else
+    {
+        tracer.RecordTrace(commands, parameters);
+    }
     WriteTimestamp(commands, timestamps, 2);
     return {rays.Handle(), m_hitBuffer.Handle(), parameters.RayCount};
 }
 
 template <typename SceneType, typename Parameters>
-GpuScanView LidarSimulator::RecordGeneratedScan(const vk::raii::CommandBuffer &commands, const SceneType &scene,
-                                                const SensorRays &rays, const Parameters &parameters,
-                                                std::uint32_t first, vk::QueryPool timestamps)
+GpuScanView LidarSimulator::RecordGeneratedScan(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer,
+                                                const SceneType &scene, const SensorRays &rays,
+                                                const Parameters &parameters, vk::QueryPool timestamps,
+                                                std::size_t raysPerDispatch)
 {
-    return RecordTrace(commands, scene, *m_deviceRayBuffer, parameters, timestamps, [&] {
-        m_rayGenerator->Record(commands, rays.Sensor.Description(), rays.SensorToWorld, first, parameters.RayCount,
-                               !rays.Indices.empty());
-        vulkan::RecordMemoryBarrier(commands, vk::PipelineStageFlagBits2::eComputeShader,
-                                    vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
-                                    vk::AccessFlagBits2::eShaderRead);
-    });
+    return RecordTrace(
+        commands, tracer, scene, *m_deviceRayBuffer, parameters, timestamps,
+        [&] {
+            m_rayGenerator->Record(commands, rays.Sensor.Description(), rays.SensorToWorld, 0, parameters.RayCount,
+                                   !rays.Indices.empty());
+            vulkan::RecordMemoryBarrier(commands, vk::PipelineStageFlagBits2::eComputeShader,
+                                        vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eComputeShader,
+                                        vk::AccessFlagBits2::eShaderRead);
+        },
+        raysPerDispatch);
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const rt::MeshScene &scene,
                                        const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps)
 {
-    return RecordTrace(commands, scene, rays, rt::MeshTraceParameters{rayCount}, timestamps, [] {});
+    return RecordTrace(commands, *m_meshTracer, scene, rays, rt::MeshTraceParameters{rayCount}, timestamps, [] {});
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const rt::MeshScene &scene,
                                        const LidarSensor &sensor, const Transform &localFromSensor,
                                        vk::QueryPool timestamps)
 {
-    return RecordGeneratedScan(commands, scene, {sensor, localFromSensor}, rt::MeshTraceParameters{sensor.RayCount()},
-                               0, timestamps);
+    return RecordGeneratedScan(commands, *m_meshTracer, scene, {sensor, localFromSensor},
+                               rt::MeshTraceParameters{sensor.RayCount()}, timestamps);
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
                                        const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                                       vk::QueryPool timestamps)
+                                       std::size_t raysPerDispatch, vk::QueryPool timestamps)
 {
-    return RecordTrace(commands, scene, rays, GaussianParameters(scene, rayCount, alphaThreshold), timestamps, [] {});
+    return RecordTrace(
+        commands, *m_gaussianTracer, scene, rays, GaussianParameters(scene, rayCount, alphaThreshold), timestamps,
+        [] {}, raysPerDispatch);
 }
 
 GpuScanView LidarSimulator::RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
-                                       const SensorRays &rays, float alphaThreshold, std::uint32_t first,
-                                       std::uint32_t count, vk::QueryPool timestamps)
+                                       const SensorRays &rays, float alphaThreshold, std::size_t raysPerDispatch,
+                                       vk::QueryPool timestamps)
 {
-    return RecordGeneratedScan(commands, scene, rays, GaussianParameters(scene, count, alphaThreshold), first,
-                               timestamps);
+    const auto rayCount = static_cast<std::uint32_t>(rays.Count());
+    return RecordGeneratedScan(commands, *m_gaussianTracer, scene, rays,
+                               GaussianParameters(scene, rayCount, alphaThreshold), timestamps, raysPerDispatch);
 }
 } // namespace raylidar::simulation

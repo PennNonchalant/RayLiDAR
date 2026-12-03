@@ -82,7 +82,8 @@ void PrintUsage(std::ostream &out)
         << "                                 gpu uses GaussianProxy.spv beside GaussianTrace.spv\n"
         << "  --gaussian-morton <cpu|gpu>    grouped BLAS Morton encoding and sort (default gpu when supported)\n"
         << "                                 gpu requires GPU proxies, single skips Morton\n"
-        << "  --gaussian-chunk-size <log2>    0 for all rays (default), positive log2 for 2^log2 rays per chunk\n"
+        << "  --gaussian-chunk-size <log2>    0 for no user limit (default), positive log2 for 2^log2 rays\n"
+        << "                                 per Gaussian-only dispatch or CPU Hybrid chunk\n"
         << "  --gaussian-prune <on|off>       drop weak/oversized splats at load time (default on)\n"
         << "  --tmax-bound <on|off>           toggle all dynamic TMax bounds (default on, off overrides alpha flags)\n"
         << "  --candidate-alpha-bound <on|off> tighten using a single candidate (default on)\n"
@@ -212,9 +213,18 @@ void PrintGaussianConfiguration(const rt::GaussianScene &scene, const Options &o
               << "Gaussian Morton:    " << (scene.GaussianIndexStride() == 0 ? "off" : mortonBackend) << '\n'
               << "Gaussian trace:     K=" << trace.HitBatchSize << ", TMax bound=" << (trace.TMaxBound ? "on" : "off")
               << ", candidate alpha bound=" << (trace.TMaxBound && trace.CandidateAlphaBound ? "on" : "off")
-              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n'
-              << "Gaussian chunk size: "
-              << (options.GaussianChunkSize == 0 ? "all" : std::to_string(options.GaussianChunkSize)) << '\n';
+              << ", prefix alpha bound=" << (trace.TMaxBound && trace.PrefixAlphaBound ? "on" : "off") << '\n';
+    if (options.RunMode != Mode::Hybrid)
+    {
+        std::cout << "Gaussian-only rays per dispatch: "
+                  << (options.GaussianChunkSize == 0 ? "device limit" : std::to_string(options.GaussianChunkSize))
+                  << " (one submission per scan)\n";
+    }
+    if (options.RunMode == Mode::Hybrid || options.RunMode == Mode::Compare)
+    {
+        std::cout << "CPU Hybrid Gaussian chunk size: "
+                  << (options.GaussianChunkSize == 0 ? "all" : std::to_string(options.GaussianChunkSize)) << '\n';
+    }
 }
 
 void RunEvaluation(const Options &options)
@@ -325,7 +335,7 @@ void RunEvaluation(const Options &options)
     std::optional<sim::LidarScanReadback> gaussianSimulator;
     if (meshScene)
     {
-        meshRecorder.emplace(context, options.MeshShader, capacity);
+        meshRecorder.emplace(context, sim::LidarTraceShaders{.Mesh = options.MeshShader}, capacity);
         meshSimulator.emplace(context, *meshRecorder);
         if (options.GpuRayGen)
         {
@@ -334,7 +344,7 @@ void RunEvaluation(const Options &options)
     }
     if (gaussianScene)
     {
-        gaussianRecorder.emplace(context, options.GaussianShader, capacity, rt::RayQueryMode::Gaussian,
+        gaussianRecorder.emplace(context, sim::LidarTraceShaders{.Gaussian = options.GaussianShader}, capacity,
                                  options.GaussianOptions);
         gaussianSimulator.emplace(context, *gaussianRecorder);
         if (options.GpuRayGen)
@@ -360,8 +370,7 @@ void RunEvaluation(const Options &options)
 
     const auto traceMesh = [&](std::span<const rt::Ray> rays) { return meshSimulator->Scan(*meshScene, rays); };
     const auto traceGaussian = [&](std::span<const rt::Ray> rays) {
-        return sim::ScanGaussians(*gaussianSimulator, *gaussianScene, rays, options.AlphaThreshold,
-                                  options.GaussianChunkSize);
+        return gaussianSimulator->Scan(*gaussianScene, rays, options.AlphaThreshold, options.GaussianChunkSize);
     };
     const auto traceHybrid = [&](std::span<const rt::Ray> rays) {
         return hybrid->Scan(*meshScene, *gaussianScene, rays, options.AlphaThreshold);
@@ -405,8 +414,8 @@ void RunEvaluation(const Options &options)
         runSweeps("Gaussian only", compare ? "gaussian_" : "velodyne_gaussian_",
                   [&](const sim::Transform &sensorToWorld, std::span<const rt::Ray> rays) {
                       return options.GpuRayGen
-                                 ? sim::ScanGaussians(*gaussianSimulator, *gaussianScene, {sensor, sensorToWorld},
-                                                      options.AlphaThreshold, options.GaussianChunkSize)
+                                 ? gaussianSimulator->Scan(*gaussianScene, {sensor, sensorToWorld},
+                                                           options.AlphaThreshold, options.GaussianChunkSize)
                                  : traceGaussian(rays);
                   });
     }

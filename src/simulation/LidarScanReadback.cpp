@@ -135,8 +135,7 @@ ScanResult LidarScanReadback::ScanUploadedRays(std::span<const rt::Ray> rays, co
 }
 
 template <typename RecordScan>
-ScanResult LidarScanReadback::ScanGeneratedRays(const SensorRays &rays, std::size_t first, std::size_t count,
-                                                const RecordScan &recordScan)
+ScanResult LidarScanReadback::ScanGeneratedRays(const SensorRays &rays, const RecordScan &recordScan)
 {
     const auto scanStart = Clock::now();
     const bool useRayIndices = !rays.Indices.empty();
@@ -144,14 +143,14 @@ ScanResult LidarScanReadback::ScanGeneratedRays(const SensorRays &rays, std::siz
     if (useRayIndices)
     {
         const auto uploadStart = Clock::now();
-        m_rayBuffer.Write(std::as_bytes(rays.Indices.subspan(first, count)));
+        m_rayBuffer.Write(std::as_bytes(rays.Indices));
         upload = MillisecondsSince(uploadStart);
     }
 
     auto result = ScanRays(recordScan);
     result.Timings.Upload = upload;
     BuildPoints(result, [&](std::size_t index) {
-        const auto rayIndex = useRayIndices ? rays.Indices[first + index] : first + index;
+        const auto rayIndex = useRayIndices ? rays.Indices[index] : index;
         return rays.Sensor.GenerateRay(rayIndex, rays.SensorToWorld);
     });
     result.Timings.Total = MillisecondsSince(scanStart);
@@ -166,30 +165,29 @@ ScanResult LidarScanReadback::Scan(const rt::MeshScene &scene, std::span<const r
     });
 }
 
-ScanResult LidarScanReadback::Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold)
+ScanResult LidarScanReadback::Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold,
+                                   std::size_t raysPerDispatch)
 {
     return ScanUploadedRays(rays, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
         return m_simulator.RecordScan(commands, scene, m_rayBuffer, static_cast<std::uint32_t>(rays.size()),
-                                      alphaThreshold, timestamps);
+                                      alphaThreshold, raysPerDispatch, timestamps);
     });
 }
 
 ScanResult LidarScanReadback::Scan(const rt::MeshScene &scene, const LidarSensor &sensor,
                                    const Transform &localFromSensor)
 {
-    return ScanGeneratedRays({sensor, localFromSensor}, 0, sensor.RayCount(),
+    return ScanGeneratedRays({sensor, localFromSensor},
                              [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
                                  return m_simulator.RecordScan(commands, scene, sensor, localFromSensor, timestamps);
                              });
 }
 
 ScanResult LidarScanReadback::Scan(const rt::GaussianScene &scene, const SensorRays &rays, float alphaThreshold,
-                                   std::size_t first, std::size_t count)
+                                   std::size_t raysPerDispatch)
 {
-    return ScanGeneratedRays(
-        rays, first, count, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
-            return m_simulator.RecordScan(commands, scene, rays, alphaThreshold, static_cast<std::uint32_t>(first),
-                                          static_cast<std::uint32_t>(count), timestamps);
-        });
+    return ScanGeneratedRays(rays, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
+        return m_simulator.RecordScan(commands, scene, rays, alphaThreshold, raysPerDispatch, timestamps);
+    });
 }
 } // namespace raylidar::simulation

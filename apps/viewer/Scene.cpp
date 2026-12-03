@@ -16,12 +16,19 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace raylidar::viewer
 {
 namespace
 {
 using WorldPosition = std::array<double, 3>;
+
+std::filesystem::path ResolveAssetPath(const std::filesystem::path &sceneFile, const nlohmann::json &asset)
+{
+    const auto path = asset.at("path").get<std::string>();
+    return sceneFile.parent_path() / std::u8string(path.begin(), path.end());
+}
 
 float MeshRadius(std::span<const std::array<float, 3>> positions)
 {
@@ -71,7 +78,8 @@ Lidar MakeInitialLidar(const nlohmann::json &description, const WorldPosition &o
 }
 } // namespace
 
-Scene Scene::Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile)
+Scene Scene::Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile,
+                  const std::filesystem::path &shaderDirectory)
 {
     const auto source = sceneFile.u8string();
     const std::string sceneName(source.begin(), source.end());
@@ -84,18 +92,29 @@ Scene Scene::Load(const vulkan::VulkanContext &context, const std::filesystem::p
     try
     {
         const auto description = nlohmann::json::parse(file);
-        const auto assetPath = description.at("mesh").at("path").get<std::string>();
-        const std::filesystem::path meshPath =
-            sceneFile.parent_path() / std::u8string(assetPath.begin(), assetPath.end());
-        const auto mesh = simulation::PlyIO::LoadMesh(meshPath);
+        const auto mesh = simulation::PlyIO::LoadMesh(ResolveAssetPath(sceneFile, description.at("mesh")));
         const auto origin = simulation::BoundingBoxCenter(mesh.Positions);
         const auto positions = simulation::ToLocalFloat(mesh.Positions, origin);
         const auto camera = MakeInitialCamera(description, origin, MeshRadius(positions));
         const auto lidar = MakeInitialLidar(description, origin);
         const rt::MeshDescription meshDescription{positions, mesh.Indices};
         const rt::MeshInstanceDescription instance{};
-        simulation::ScanScene scanGeometry(
-            context, {.Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1), true}});
+        simulation::ScanSceneDescription scanDescription{
+            .Mesh = rt::MeshSceneDescription{std::span(&meshDescription, 1), std::span(&instance, 1), true},
+        };
+        std::vector<rt::Gaussian> gaussians;
+        if (const auto asset = description.find("gaussians"); asset != description.end())
+        {
+            gaussians =
+                simulation::PlyIO::LoadGaussians(ResolveAssetPath(sceneFile, *asset), asset->value("prune", true))
+                    .Splats;
+            simulation::ShiftGaussians(gaussians, origin);
+            scanDescription.Gaussians = rt::GaussianSceneDescription{
+                .Gaussians = gaussians,
+                .ProxyShader = shaderDirectory / rt::kGaussianProxyShader,
+            };
+        }
+        simulation::ScanScene scanGeometry(context, scanDescription);
         Mesh geometry(context, scanGeometry.Mesh()->Geometry(0), mesh.VertexColors);
         return Scene(origin, std::move(scanGeometry), std::move(geometry), camera, lidar);
     }

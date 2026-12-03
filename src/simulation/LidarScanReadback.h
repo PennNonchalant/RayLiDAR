@@ -45,14 +45,15 @@ class LidarScanReadback
     ScanResult Scan(const rt::MeshScene &scene, std::span<const rt::Ray> rays);
 
     [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold);
+    ScanResult Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold,
+                    std::size_t raysPerDispatch = 0);
 
     [[nodiscard]]
     ScanResult Scan(const rt::MeshScene &scene, const LidarSensor &sensor, const Transform &localFromSensor);
 
     [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, const SensorRays &rays, float alphaThreshold, std::size_t first,
-                    std::size_t count);
+    ScanResult Scan(const rt::GaussianScene &scene, const SensorRays &rays, float alphaThreshold,
+                    std::size_t raysPerDispatch = 0);
 
   private:
     template <typename RecordScan> ScanResult ScanRays(const RecordScan &recordScan);
@@ -60,9 +61,7 @@ class LidarScanReadback
     template <typename RecordScan>
     ScanResult ScanUploadedRays(std::span<const rt::Ray> rays, const RecordScan &recordScan);
 
-    template <typename RecordScan>
-    ScanResult ScanGeneratedRays(const SensorRays &rays, std::size_t first, std::size_t count,
-                                 const RecordScan &recordScan);
+    template <typename RecordScan> ScanResult ScanGeneratedRays(const SensorRays &rays, const RecordScan &recordScan);
 
     [[nodiscard]]
     ScanResult ReadScanResult(std::uint32_t rayCount) const;

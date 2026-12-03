@@ -53,6 +53,23 @@ ScanResult ScanInChunks(std::size_t rayCount, std::size_t raysPerChunk, const Sc
     return combined;
 }
 
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
+                         float alphaThreshold, std::size_t raysPerChunk)
+{
+    return ScanInChunks(rays.size(), raysPerChunk, [&](std::size_t first, std::size_t count) {
+        return simulator.Scan(scene, rays.subspan(first, count), alphaThreshold);
+    });
+}
+
+ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
+                         float alphaThreshold, std::size_t raysPerChunk)
+{
+    return ScanInChunks(rays.Indices.size(), raysPerChunk, [&](std::size_t first, std::size_t count) {
+        return simulator.Scan(scene, {rays.Sensor, rays.SensorToWorld, rays.Indices.subspan(first, count)},
+                              alphaThreshold);
+    });
+}
+
 template <typename ScanMesh, typename SelectRays>
 HybridScanResult ScanHybrid(LidarScanReadback &gaussianSimulator, const rt::GaussianScene &gaussianScene,
                             std::size_t rayCount, float alphaThreshold, std::size_t gaussianChunkSize,
@@ -140,22 +157,6 @@ HybridScanResult ScanHybrid(LidarScanReadback &gaussianSimulator, const rt::Gaus
     return output;
 }
 } // namespace
-
-ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, std::span<const rt::Ray> rays,
-                         float alphaThreshold, std::size_t raysPerChunk)
-{
-    return ScanInChunks(rays.size(), raysPerChunk, [&](std::size_t first, std::size_t count) {
-        return simulator.Scan(scene, rays.subspan(first, count), alphaThreshold);
-    });
-}
-
-ScanResult ScanGaussians(LidarScanReadback &simulator, const rt::GaussianScene &scene, const SensorRays &rays,
-                         float alphaThreshold, std::size_t raysPerChunk)
-{
-    return ScanInChunks(rays.Count(), raysPerChunk, [&](std::size_t first, std::size_t count) {
-        return simulator.Scan(scene, rays, alphaThreshold, first, count);
-    });
-}
 
 HybridScanner::HybridScanner(LidarScanReadback &meshSimulator, LidarScanReadback &gaussianSimulator,
                              std::size_t gaussianChunkSize)

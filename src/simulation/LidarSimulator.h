@@ -4,7 +4,6 @@
 #include "LidarSensor.h"
 #include "rt/RayQueryTracer.h"
 #include "vulkan/Buffer.h"
-#include "vulkan/Shader.h"
 
 #include <vulkan/vulkan_raii.hpp>
 
@@ -22,6 +21,12 @@ class GaussianScene;
 
 namespace raylidar::simulation
 {
+struct LidarTraceShaders
+{
+    std::filesystem::path Mesh{};
+    std::filesystem::path Gaussian{};
+};
+
 struct GpuScanView
 {
     vk::Buffer Rays{};
@@ -45,8 +50,7 @@ struct SensorRays
 class LidarSimulator
 {
   public:
-    LidarSimulator(const vulkan::VulkanContext &context, const std::filesystem::path &traceShaderPath,
-                   std::uint32_t maxRayCount, rt::RayQueryMode mode = rt::RayQueryMode::Mesh,
+    LidarSimulator(const vulkan::VulkanContext &context, const LidarTraceShaders &shaders, std::uint32_t maxRayCount,
                    rt::GaussianTraceOptions gaussianOptions = {});
 
     LidarSimulator(const LidarSimulator &) = delete;
@@ -77,28 +81,29 @@ class LidarSimulator
     [[nodiscard]]
     GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
                            const vulkan::Buffer &rays, std::uint32_t rayCount, float alphaThreshold,
-                           vk::QueryPool timestamps);
+                           std::size_t raysPerDispatch, vk::QueryPool timestamps);
 
     [[nodiscard]]
     GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const rt::GaussianScene &scene,
-                           const SensorRays &rays, float alphaThreshold, std::uint32_t first, std::uint32_t count,
-                           vk::QueryPool timestamps);
+                           const SensorRays &rays, float alphaThreshold, std::size_t raysPerDispatch = 0,
+                           vk::QueryPool timestamps = {});
 
   private:
     template <typename SceneType, typename Parameters, typename RecordRays>
-    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const SceneType &scene, const vulkan::Buffer &rays,
-                            const Parameters &parameters, vk::QueryPool timestamps, const RecordRays &recordRays);
+    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer, const SceneType &scene,
+                            const vulkan::Buffer &rays, const Parameters &parameters, vk::QueryPool timestamps,
+                            const RecordRays &recordRays, std::size_t raysPerDispatch = 0);
 
     template <typename SceneType, typename Parameters>
-    GpuScanView RecordGeneratedScan(const vk::raii::CommandBuffer &commands, const SceneType &scene,
-                                    const SensorRays &rays, const Parameters &parameters, std::uint32_t first,
-                                    vk::QueryPool timestamps);
+    GpuScanView RecordGeneratedScan(const vk::raii::CommandBuffer &commands, rt::RayQueryTracer &tracer,
+                                    const SceneType &scene, const SensorRays &rays, const Parameters &parameters,
+                                    vk::QueryPool timestamps, std::size_t raysPerDispatch = 0);
 
     const vulkan::VulkanContext &m_context;
     std::uint32_t m_maxRayCount = 0;
 
-    vulkan::Shader m_shader;
-    rt::RayQueryTracer m_tracer;
+    std::optional<rt::RayQueryTracer> m_meshTracer;
+    std::optional<rt::RayQueryTracer> m_gaussianTracer;
     vulkan::Buffer m_hitBuffer;
 
     std::optional<vulkan::Buffer> m_deviceRayBuffer;

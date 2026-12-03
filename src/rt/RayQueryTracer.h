@@ -3,6 +3,7 @@
 #include "vulkan/ComputePipeline.h"
 #include "vulkan/DescriptorBindings.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace raylidar::vulkan
@@ -27,6 +28,7 @@ struct GaussianTraceParameters
     std::uint32_t GaussianIndexStride = 0;
     float SigmaCutoff = 0.0f;
     float AlphaThreshold = 0.0f;
+    std::uint32_t FirstRay = 0;
 };
 
 enum class RayQueryMode
@@ -65,10 +67,12 @@ class RayQueryTracer
     void SetResources(const GaussianScene &scene, const vulkan::Buffer &rays, const vulkan::Buffer &hits);
 
     void RecordTrace(const vk::raii::CommandBuffer &commandBuffer, const MeshTraceParameters &parameters);
-    void RecordTrace(const vk::raii::CommandBuffer &commandBuffer, const GaussianTraceParameters &parameters);
+    void RecordTrace(const vk::raii::CommandBuffer &commandBuffer, const GaussianTraceParameters &parameters,
+                     std::size_t raysPerDispatch = 0);
 
   private:
     void WriteTraceBindings(const AccelerationStructure &tlas, const vulkan::Buffer &rays, const vulkan::Buffer &hits);
+    void Bind(const vk::raii::CommandBuffer &commandBuffer) const;
     void RecordDispatch(const vk::raii::CommandBuffer &commandBuffer, std::uint32_t groupCount,
                         std::span<const std::byte> constants);
 

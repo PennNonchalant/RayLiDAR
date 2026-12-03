@@ -7,6 +7,7 @@
 #include "vulkan/Buffer.h"
 #include "vulkan/VulkanContext.h"
 
+#include <algorithm>
 #include <array>
 
 namespace raylidar::rt
@@ -84,13 +85,33 @@ void RayQueryTracer::SetResources(const GaussianScene &scene, const vulkan::Buff
 
 void RayQueryTracer::RecordTrace(const vk::raii::CommandBuffer &commandBuffer, const MeshTraceParameters &parameters)
 {
+    if (parameters.RayCount == 0)
+    {
+        return;
+    }
+    Bind(commandBuffer);
     RecordDispatch(commandBuffer, parameters.RayCount, std::as_bytes(std::span(&parameters, 1)));
 }
 
 void RayQueryTracer::RecordTrace(const vk::raii::CommandBuffer &commandBuffer,
-                                 const GaussianTraceParameters &parameters)
+                                 const GaussianTraceParameters &parameters, std::size_t raysPerDispatch)
 {
-    RecordDispatch(commandBuffer, parameters.RayCount, std::as_bytes(std::span(&parameters, 1)));
+    if (parameters.RayCount == 0)
+    {
+        return;
+    }
+    const auto maxRays =
+        static_cast<std::uint64_t>(m_context.PhysicalDeviceProperties().limits.maxComputeWorkGroupCount[0]) *
+        kWorkgroupSize;
+    const auto windowSize = raysPerDispatch == 0 ? maxRays : std::min<std::uint64_t>(maxRays, raysPerDispatch);
+    Bind(commandBuffer);
+    auto window = parameters;
+    for (std::uint32_t first = 0; first < parameters.RayCount; first += window.RayCount)
+    {
+        window.FirstRay = first;
+        window.RayCount = static_cast<std::uint32_t>(std::min<std::uint64_t>(parameters.RayCount - first, windowSize));
+        RecordDispatch(commandBuffer, window.RayCount, std::as_bytes(std::span(&window, 1)));
+    }
 }
 
 void RayQueryTracer::WriteTraceBindings(const AccelerationStructure &tlas, const vulkan::Buffer &rays,
@@ -101,17 +122,16 @@ void RayQueryTracer::WriteTraceBindings(const AccelerationStructure &tlas, const
     m_bindings.WriteBuffer(0, 2, hits);
 }
 
+void RayQueryTracer::Bind(const vk::raii::CommandBuffer &commandBuffer) const
+{
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, m_pipeline.Handle());
+    commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_pipeline.Layout(), 0, m_bindings.Handles(), {});
+}
+
 void RayQueryTracer::RecordDispatch(const vk::raii::CommandBuffer &commandBuffer, std::uint32_t rayCount,
                                     std::span<const std::byte> constants)
 {
-    if (rayCount == 0)
-    {
-        return;
-    }
-
-    const std::uint32_t groupCount = (rayCount + kWorkgroupSize - 1) / kWorkgroupSize;
-    commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, m_pipeline.Handle());
-    commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, m_pipeline.Layout(), 0, m_bindings.Handles(), {});
+    const std::uint32_t groupCount = 1 + (rayCount - 1) / kWorkgroupSize;
     commandBuffer.pushConstants(m_pipeline.Layout(), vk::ShaderStageFlagBits::eCompute, 0,
                                 static_cast<std::uint32_t>(constants.size()), constants.data());
     commandBuffer.dispatch(groupCount, 1, 1);
