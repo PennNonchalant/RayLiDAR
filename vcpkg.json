@@ -10,5 +10,11 @@
       "name": "shader-slang",
       "host": true
     }
-  ]
+  ],
+  "features": {
+    "viewer": {
+      "description": "Build the Vulkan Viewer",
+      "dependencies": ["glfw3"]
+    }
+  }
 }
