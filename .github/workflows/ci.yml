@@ -54,7 +54,7 @@ jobs:
           "VCPKG_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
 
       - name: Configure
-        run: cmake --preset windows-debug
+        run: cmake --preset windows-debug -DRAYLIDAR_BUILD_VIEWER=ON
 
       - name: Build
         run: cmake --build --preset windows-debug
