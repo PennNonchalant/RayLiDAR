@@ -143,7 +143,10 @@ void RunViewer(const std::filesystem::path &sceneFile)
     Renderer renderer(context, shaderDirectory, simulator, scanConfig.Sensor);
     constexpr std::array scanModeNames{"Mesh", "Gaussian", "Hybrid"};
     constexpr double scanIntervalSeconds = 0.1;
-    auto scanMode = SceneMode::Mesh;
+    const auto defaultScanMode = [](const Scene &loadedScene) {
+        return loadedScene.ScanGeometry().Info().GaussianBlasCount != 0 ? SceneMode::Hybrid : SceneMode::Mesh;
+    };
+    auto scanMode = defaultScanMode(*scene);
     double previousTime = glfwGetTime();
     double nextScanTime = 0.0;
     bool timedScan = false;
@@ -155,6 +158,8 @@ void RunViewer(const std::filesystem::path &sceneFile)
     bool rangeImageKeyDown = false;
     bool timingKeyDown = false;
     ViewLayers layers;
+    layers.Splats = scene->GaussianSplats().has_value();
+    renderer.RequestScan(scanMode, scene->WorldFromSensor());
     const auto keyPressed = [&window](int key, bool &wasDown) {
         const bool isDown = glfwGetKey(window.get(), key) == GLFW_PRESS;
         const bool pressed = isDown && !wasDown;
@@ -202,7 +207,8 @@ void RunViewer(const std::filesystem::path &sceneFile)
                 renderer.ResetScans();
                 scene = std::move(nextScene);
                 camera = scene->InitialCamera();
-                scanMode = SceneMode::Mesh;
+                scanMode = defaultScanMode(*scene);
+                renderer.RequestScan(scanMode, scene->WorldFromSensor());
                 std::puts("Scene reloaded.");
                 std::fflush(stdout);
             }
