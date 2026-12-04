@@ -78,10 +78,13 @@ class Renderer
     const vulkan::VulkanContext &m_context;
     vulkan::Shader m_vertexShader;
     vulkan::Shader m_fragmentShader;
+    vulkan::Shader m_pointVertexShader;
+    vulkan::Shader m_pointFragmentShader;
     Mesh m_lidarMarker;
     Simulator &m_simulator;
     std::uint32_t m_beamCount = 0;
     std::uint32_t m_azimuthCount = 0;
+    float m_rangeMax = 0.0f;
     std::optional<ScanRequest> m_scanRequest;
     std::optional<ScanFrame> m_latestScan;
     vk::Format m_depthFormat = vk::Format::eUndefined;
@@ -92,6 +95,7 @@ class Renderer
     std::optional<Swapchain> m_swapchain;
     std::optional<DepthAttachment> m_depth;
     std::optional<vulkan::GraphicsPipeline> m_pipeline;
+    std::optional<vulkan::GraphicsPipeline> m_pointPipeline;
     vk::Extent2D m_framebufferExtent{};
     bool m_submissionPending = false;
     bool m_recreateSwapchain = false;

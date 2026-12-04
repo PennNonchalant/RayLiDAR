@@ -6,7 +6,12 @@
 
 #include <raylidar/vulkan/VulkanContext.h>
 
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
@@ -17,7 +22,9 @@ namespace raylidar::viewer
 {
 namespace
 {
-constexpr std::array kClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+constexpr std::array kClearColor{0.012f, 0.015f, 0.022f, 1.0f};
+constexpr std::uint32_t kScanPointVertexCount = 6;
+constexpr float kScanPointSize = 2.5f;
 constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
     {5.0f, 0.0f, 0.0f},
     {-2.0f, 2.0f, 0.0f},
@@ -25,11 +32,20 @@ constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
     {-2.0f, 0.0f, 2.0f},
 }};
 constexpr std::array<std::uint32_t, 12> kLidarMarkerIndices{0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2};
-constexpr std::array<std::uint8_t, 3> kLidarMarkerColor{255, 102, 14};
+constexpr std::array<std::uint8_t, 3> kLidarMarkerColor{8, 176, 44};
 constexpr std::array kLidarMarkerColors{kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor};
 constexpr vk::ImageSubresourceRange kDepthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
 constexpr auto kDepthStages =
     vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+
+struct ScanPointPushConstants
+{
+    glm::mat4 ViewProjection;
+    glm::vec3 CameraPosition;
+    float PointSize;
+    glm::vec2 ViewportSize;
+    float RangeMax;
+};
 
 vk::Format SelectDepthFormat(const vulkan::VulkanContext &context)
 {
@@ -90,8 +106,11 @@ Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::
                    Simulator &simulator, const SensorConfig &sensor)
     : m_context(context), m_vertexShader(context, shaderDirectory / "viewer" / "MeshVertex.spv"),
       m_fragmentShader(context, shaderDirectory / "viewer" / "MeshFragment.spv"),
+      m_pointVertexShader(context, shaderDirectory / "viewer" / "ScanPointVertex.spv"),
+      m_pointFragmentShader(context, shaderDirectory / "viewer" / "ScanPointFragment.spv"),
       m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors), m_simulator(simulator),
-      m_beamCount(sensor.BeamCount), m_azimuthCount(sensor.AzimuthCount), m_depthFormat(SelectDepthFormat(context))
+      m_beamCount(sensor.BeamCount), m_azimuthCount(sensor.AzimuthCount), m_rangeMax(sensor.RangeMax),
+      m_depthFormat(SelectDepthFormat(context))
 {
     const auto &device = context.Device();
     m_commandPool = vk::raii::CommandPool(device, vk::CommandPoolCreateInfo({}, context.ComputeQueueFamilyIndex()));
@@ -186,6 +205,24 @@ void Renderer::RecreateSwapchain(vk::Extent2D framebufferExtent)
         const vulkan::GraphicsPipelineDescription description{
             bindings, attributes, colorFormat, m_depthFormat, {vk::ShaderStageFlagBits::eVertex, 0, sizeof(glm::mat4)}};
         m_pipeline.emplace(m_context, m_vertexShader, m_fragmentShader, description);
+
+        constexpr std::array pointBindings{
+            vk::VertexInputBindingDescription(0, sizeof(LocalRay), vk::VertexInputRate::eInstance),
+            vk::VertexInputBindingDescription(1, sizeof(TraceHit), vk::VertexInputRate::eInstance),
+        };
+        constexpr std::array pointAttributes{
+            vk::VertexInputAttributeDescription(0, 0, vk::Format::eR32G32B32Sfloat, offsetof(LocalRay, Origin)),
+            vk::VertexInputAttributeDescription(1, 0, vk::Format::eR32G32B32Sfloat, offsetof(LocalRay, Direction)),
+            vk::VertexInputAttributeDescription(2, 1, vk::Format::eR32Sfloat, offsetof(TraceHit, T)),
+            vk::VertexInputAttributeDescription(3, 1, vk::Format::eR32Uint, offsetof(TraceHit, Source)),
+        };
+        const vulkan::GraphicsPipelineDescription pointDescription{
+            pointBindings,
+            pointAttributes,
+            colorFormat,
+            m_depthFormat,
+            {vk::ShaderStageFlagBits::eVertex, 0, sizeof(ScanPointPushConstants)}};
+        m_pointPipeline.emplace(m_context, m_pointVertexShader, m_pointFragmentShader, pointDescription);
     }
     m_framebufferExtent = framebufferExtent;
     m_recreateSwapchain = false;
@@ -217,8 +254,7 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         scan.emplace(ScanFrame{result, request.Mode, m_beamCount, m_azimuthCount, request.WorldFromSensor});
         vulkan::RecordMemoryBarrier(
             m_commandBuffer, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
-            vk::PipelineStageFlagBits2::eVertexShader | vk::PipelineStageFlagBits2::eFragmentShader,
-            vk::AccessFlagBits2::eShaderStorageRead);
+            vk::PipelineStageFlagBits2::eVertexAttributeInput, vk::AccessFlagBits2::eVertexAttributeRead);
     }
 
     vk::ImageMemoryBarrier2 colorBarrier;
@@ -285,6 +321,20 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
     };
     drawMesh(m_lidarMarker, viewProjection * glm::mat4(sensorModel));
+
+    const auto &points = scan ? scan : m_latestScan;
+    if (points)
+    {
+        const std::array vertexBuffers{points->Scan.Rays, points->Scan.Hits};
+        const std::array<vk::DeviceSize, 2> offsets{0, 0};
+        const ScanPointPushConstants parameters{
+            viewProjection, camera.Position, kScanPointSize, {width, height}, m_rangeMax};
+        m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_pointPipeline->Handle());
+        m_commandBuffer.bindVertexBuffers(0, vertexBuffers, offsets);
+        m_commandBuffer.pushConstants<ScanPointPushConstants>(m_pointPipeline->Layout(),
+                                                              vk::ShaderStageFlagBits::eVertex, 0, parameters);
+        m_commandBuffer.draw(kScanPointVertexCount, points->Scan.RayCount, 0, 0);
+    }
     m_commandBuffer.endRendering();
 
     colorBarrier.setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)

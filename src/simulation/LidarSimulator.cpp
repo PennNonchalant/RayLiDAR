@@ -8,6 +8,10 @@ namespace raylidar::simulation
 {
 namespace
 {
+constexpr auto kRayBufferUsage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eVertexBuffer;
+constexpr auto kHitBufferUsage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc |
+                                 vk::BufferUsageFlagBits::eVertexBuffer;
+
 void WriteTimestamp(const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps, ScanTimestamp index)
 {
     if (timestamps)
@@ -22,8 +26,7 @@ LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const Lidar
                                const LidarScanDescription &description)
     : m_sensor(sensor), m_maxRayCount(description.MaxRayCount),
       m_gaussianRaysPerDispatch(description.GaussianRaysPerDispatch), m_alphaThreshold(description.AlphaThreshold),
-      m_hitBuffer(context, {m_maxRayCount * sizeof(rt::Hit),
-                            vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc})
+      m_hitBuffer(context, {m_maxRayCount * sizeof(rt::Hit), kHitBufferUsage})
 {
     if (!description.MeshShader.empty())
     {
@@ -36,8 +39,8 @@ LidarSimulator::LidarSimulator(const vulkan::VulkanContext &context, const Lidar
     }
     if (!description.RayGenShader.empty())
     {
-        m_deviceRayBuffer.emplace(context, vulkan::BufferDescription{sensor.RayCount() * sizeof(rt::Ray),
-                                                                     vk::BufferUsageFlagBits::eStorageBuffer});
+        m_deviceRayBuffer.emplace(context,
+                                  vulkan::BufferDescription{sensor.RayCount() * sizeof(rt::Ray), kRayBufferUsage});
         m_rayGenerator.emplace(context, description.RayGenShader, sensor);
         m_rayGenerator->SetBuffer(*m_deviceRayBuffer);
     }
@@ -78,8 +81,7 @@ GpuScanView LidarSimulator::RecordTrace(const vk::raii::CommandBuffer &commands,
 
 void LidarSimulator::ResizeHitBuffer(const vulkan::VulkanContext &context, std::uint32_t rayCount)
 {
-    m_hitBuffer = vulkan::Buffer(context, {rayCount * sizeof(rt::Hit), vk::BufferUsageFlagBits::eStorageBuffer |
-                                                                           vk::BufferUsageFlagBits::eTransferSrc});
+    m_hitBuffer = vulkan::Buffer(context, {rayCount * sizeof(rt::Hit), kHitBufferUsage});
     m_maxRayCount = rayCount;
 }
 
