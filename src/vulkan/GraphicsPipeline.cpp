@@ -31,10 +31,22 @@ GraphicsPipeline::GraphicsPipeline(const VulkanContext &context, const Shader &v
     vk::PipelineMultisampleStateCreateInfo multisample;
     multisample.setRasterizationSamples(vk::SampleCountFlagBits::e1);
     vk::PipelineDepthStencilStateCreateInfo depth;
-    depth.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthCompareOp(vk::CompareOp::eLess);
+    depth.setDepthTestEnable(true)
+        .setDepthWriteEnable(!description.PremultipliedAlphaBlending)
+        .setDepthCompareOp(vk::CompareOp::eLess);
     vk::PipelineColorBlendAttachmentState color;
     color.setColorWriteMask(vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                             vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA);
+    if (description.PremultipliedAlphaBlending)
+    {
+        color.setBlendEnable(true)
+            .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+            .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+            .setColorBlendOp(vk::BlendOp::eAdd)
+            .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+            .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+            .setAlphaBlendOp(vk::BlendOp::eAdd);
+    }
     vk::PipelineColorBlendStateCreateInfo blend;
     blend.setAttachments(color);
 

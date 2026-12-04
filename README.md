@@ -72,9 +72,9 @@ The build outputs `raylidar.dll` and `raylidar_kitti_eval.exe` in `build/windows
 
 ### Viewer scans
 
-Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. Asset paths are relative to the JSON file.
+Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. An optional `lidar.scale` resizes the LiDAR marker (default 1). Asset paths are relative to the JSON file.
 
-Use the arrow keys to move or turn the LiDAR and `R` to scan at its current pose. In a paired scene, `1`, `2`, and `3` select Mesh, Gaussian, and Hybrid. `T` toggles scans at 100 ms intervals when frames can be submitted. `F5` reloads the scene JSON. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
+Hold the right mouse button to look around, use `W`, `A`, `S`, and `D` to move the camera and `Q` and `E` to lower or raise it, and hold `Shift` to move faster. Use the arrow keys to move or turn the LiDAR and `R` to scan at its current pose. In a paired scene, `1`, `2`, and `3` select Mesh, Gaussian, and Hybrid. `T` toggles scans at 100 ms intervals when frames can be submitted. `M` and `G` show or hide the mesh and the Gaussian splats, and `P` prints CPU and GPU frame timings. `F5` reloads the scene JSON. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
 
 ### KITTI-360 evaluation
 

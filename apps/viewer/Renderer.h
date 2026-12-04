@@ -19,6 +19,19 @@ namespace raylidar::viewer
 struct Camera;
 class Scene;
 
+struct ViewLayers
+{
+    bool Mesh = true;
+    bool Splats = false;
+};
+
+struct FrameTimings
+{
+    double SplatSortMilliseconds = 0.0;
+    double DrawMilliseconds = 0.0;
+    double FrameMilliseconds = 0.0;
+};
+
 struct ScanFrame
 {
     GpuScanView Scan{};
@@ -47,7 +60,13 @@ class Renderer
     }
 
     [[nodiscard]]
-    bool DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene);
+    const FrameTimings &LastFrameTimings() const noexcept
+    {
+        return m_frameTimings;
+    }
+
+    [[nodiscard]]
+    bool DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene, const ViewLayers &layers);
 
   private:
     struct ScanRequest
@@ -72,7 +91,8 @@ class Renderer
     void WaitForFrame();
     void RecreateSwapchain(vk::Extent2D framebufferExtent);
     [[nodiscard]]
-    std::optional<ScanFrame> RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene);
+    std::optional<ScanFrame> RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene,
+                                         const ViewLayers &layers);
     void Submit(const AcquireResult &image);
 
     const vulkan::VulkanContext &m_context;
@@ -80,6 +100,8 @@ class Renderer
     vulkan::Shader m_fragmentShader;
     vulkan::Shader m_pointVertexShader;
     vulkan::Shader m_pointFragmentShader;
+    vulkan::Shader m_splatVertexShader;
+    vulkan::Shader m_splatFragmentShader;
     Mesh m_lidarMarker;
     Simulator &m_simulator;
     std::uint32_t m_beamCount = 0;
@@ -92,10 +114,15 @@ class Renderer
     vk::raii::CommandBuffer m_commandBuffer = nullptr;
     vk::raii::Fence m_frameFence = nullptr;
     vk::raii::Semaphore m_imageAvailable = nullptr;
+    vk::raii::QueryPool m_timestamps = nullptr;
+    double m_timestampPeriod = 0.0;
+    FrameTimings m_frameTimings;
+    bool m_splatsSortedInFrame = false;
     std::optional<Swapchain> m_swapchain;
     std::optional<DepthAttachment> m_depth;
     std::optional<vulkan::GraphicsPipeline> m_pipeline;
     std::optional<vulkan::GraphicsPipeline> m_pointPipeline;
+    std::optional<vulkan::GraphicsPipeline> m_splatPipeline;
     vk::Extent2D m_framebufferExtent{};
     bool m_submissionPending = false;
     bool m_recreateSwapchain = false;

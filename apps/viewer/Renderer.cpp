@@ -6,6 +6,7 @@
 
 #include <raylidar/vulkan/VulkanContext.h>
 
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -34,9 +35,20 @@ constexpr std::array<std::array<float, 3>, 4> kLidarMarkerPositions{{
 constexpr std::array<std::uint32_t, 12> kLidarMarkerIndices{0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2};
 constexpr std::array<std::uint8_t, 3> kLidarMarkerColor{8, 176, 44};
 constexpr std::array kLidarMarkerColors{kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor, kLidarMarkerColor};
+constexpr std::uint32_t kFrameStartTimestamp = 0;
+constexpr std::uint32_t kSortEndTimestamp = 1;
+constexpr std::uint32_t kFrameEndTimestamp = 2;
+constexpr std::uint32_t kTimestampCount = 3;
+constexpr double kNanosecondsPerMillisecond = 1.0e6;
 constexpr vk::ImageSubresourceRange kDepthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
 constexpr auto kDepthStages =
     vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+
+struct SplatPushConstants
+{
+    glm::mat4 ViewProjection;
+    glm::vec2 ViewportSize;
+};
 
 struct ScanPointPushConstants
 {
@@ -108,9 +120,12 @@ Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::
       m_fragmentShader(context, shaderDirectory / "viewer" / "MeshFragment.spv"),
       m_pointVertexShader(context, shaderDirectory / "viewer" / "ScanPointVertex.spv"),
       m_pointFragmentShader(context, shaderDirectory / "viewer" / "ScanPointFragment.spv"),
+      m_splatVertexShader(context, shaderDirectory / "viewer" / "SplatVertex.spv"),
+      m_splatFragmentShader(context, shaderDirectory / "viewer" / "SplatFragment.spv"),
       m_lidarMarker(context, kLidarMarkerPositions, kLidarMarkerIndices, kLidarMarkerColors), m_simulator(simulator),
       m_beamCount(sensor.BeamCount), m_azimuthCount(sensor.AzimuthCount), m_rangeMax(sensor.RangeMax),
-      m_depthFormat(SelectDepthFormat(context))
+      m_depthFormat(SelectDepthFormat(context)),
+      m_timestampPeriod(context.PhysicalDeviceProperties().limits.timestampPeriod)
 {
     const auto &device = context.Device();
     m_commandPool = vk::raii::CommandPool(device, vk::CommandPoolCreateInfo({}, context.ComputeQueueFamilyIndex()));
@@ -118,6 +133,7 @@ Renderer::Renderer(const vulkan::VulkanContext &context, const std::filesystem::
     m_commandBuffer = std::move(commandBuffers.front());
     m_frameFence = vk::raii::Fence(device, vk::FenceCreateInfo(vk::FenceCreateFlagBits::eSignaled));
     m_imageAvailable = vk::raii::Semaphore(device, vk::SemaphoreCreateInfo{});
+    m_timestamps = vk::raii::QueryPool(device, vk::QueryPoolCreateInfo({}, vk::QueryType::eTimestamp, kTimestampCount));
 }
 
 Renderer::~Renderer() noexcept
@@ -151,7 +167,8 @@ void Renderer::ResetScans()
     m_latestScan.reset();
 }
 
-bool Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene)
+bool Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene,
+                         const ViewLayers &layers)
 {
     WaitForFrame();
     if (!m_swapchain || m_recreateSwapchain || framebufferExtent != m_framebufferExtent)
@@ -167,7 +184,7 @@ bool Renderer::DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, c
     }
 
     m_commandPool.reset();
-    const auto scan = RecordFrame(image, camera, scene);
+    const auto scan = RecordFrame(image, camera, scene, layers);
     Submit(image);
     if (scan)
     {
@@ -223,6 +240,26 @@ void Renderer::RecreateSwapchain(vk::Extent2D framebufferExtent)
             m_depthFormat,
             {vk::ShaderStageFlagBits::eVertex, 0, sizeof(ScanPointPushConstants)}};
         m_pointPipeline.emplace(m_context, m_pointVertexShader, m_pointFragmentShader, pointDescription);
+
+        constexpr std::array splatBindings{
+            vk::VertexInputBindingDescription(0, sizeof(GaussianSplat), vk::VertexInputRate::eInstance),
+            vk::VertexInputBindingDescription(1, sizeof(std::uint32_t), vk::VertexInputRate::eInstance),
+        };
+        constexpr std::array splatAttributes{
+            vk::VertexInputAttributeDescription(0, 0, vk::Format::eR32G32B32Sfloat, offsetof(GaussianSplat, Center)),
+            vk::VertexInputAttributeDescription(1, 0, vk::Format::eR32Sfloat, offsetof(GaussianSplat, Opacity)),
+            vk::VertexInputAttributeDescription(2, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(GaussianSplat, AxisU)),
+            vk::VertexInputAttributeDescription(3, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(GaussianSplat, AxisV)),
+            vk::VertexInputAttributeDescription(4, 1, vk::Format::eR8G8B8A8Unorm, 0),
+        };
+        const vulkan::GraphicsPipelineDescription splatDescription{
+            splatBindings,
+            splatAttributes,
+            colorFormat,
+            m_depthFormat,
+            {vk::ShaderStageFlagBits::eVertex, 0, sizeof(SplatPushConstants)},
+            true};
+        m_splatPipeline.emplace(m_context, m_splatVertexShader, m_splatFragmentShader, splatDescription);
     }
     m_framebufferExtent = framebufferExtent;
     m_recreateSwapchain = false;
@@ -238,12 +275,31 @@ void Renderer::WaitForFrame()
             throw std::runtime_error("Waiting for a rendered frame timed out.");
         }
         m_submissionPending = false;
+
+        const auto [result, ticks] =
+            m_timestamps.getResults<std::uint64_t>(0, kTimestampCount, kTimestampCount * sizeof(std::uint64_t),
+                                                   sizeof(std::uint64_t), vk::QueryResultFlagBits::e64);
+        const auto milliseconds = [&](std::uint32_t begin, std::uint32_t end) {
+            return static_cast<double>(ticks[end] - ticks[begin]) * m_timestampPeriod / kNanosecondsPerMillisecond;
+        };
+        if (m_splatsSortedInFrame)
+        {
+            m_frameTimings.SplatSortMilliseconds = milliseconds(kFrameStartTimestamp, kSortEndTimestamp);
+        }
+        m_frameTimings.DrawMilliseconds = milliseconds(kSortEndTimestamp, kFrameEndTimestamp);
+        m_frameTimings.FrameMilliseconds = milliseconds(kFrameStartTimestamp, kFrameEndTimestamp);
     }
 }
 
-std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene)
+std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene,
+                                               const ViewLayers &layers)
 {
     m_commandBuffer.begin(vk::CommandBufferBeginInfo(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
+
+    const auto extent = m_swapchain->Extent();
+    const auto width = static_cast<float>(extent.width);
+    const auto height = static_cast<float>(extent.height);
+    const auto viewProjection = camera.ViewProjectionMatrix(width / height);
 
     std::optional<ScanFrame> scan;
     if (m_scanRequest)
@@ -256,6 +312,13 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
             m_commandBuffer, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eVertexAttributeInput, vk::AccessFlagBits2::eVertexAttributeRead);
     }
+
+    m_commandBuffer.resetQueryPool(*m_timestamps, 0, kTimestampCount);
+    m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kFrameStartTimestamp);
+    const auto &splats = scene.GaussianSplats();
+    const bool drawSplats = layers.Splats && splats;
+    m_splatsSortedInFrame = drawSplats && splats->RecordSort(m_commandBuffer, viewProjection, camera.Position);
+    m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kSortEndTimestamp);
 
     vk::ImageMemoryBarrier2 colorBarrier;
     colorBarrier.setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
@@ -293,24 +356,23 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         .setLoadOp(vk::AttachmentLoadOp::eClear)
         .setStoreOp(vk::AttachmentStoreOp::eDontCare)
         .setClearValue(vk::ClearValue(vk::ClearDepthStencilValue(1.0f, 0)));
-    const auto extent = m_swapchain->Extent();
     const vk::Rect2D renderArea({0, 0}, extent);
     vk::RenderingInfo rendering;
     rendering.setRenderArea(renderArea).setLayerCount(1).setColorAttachments(color).setPDepthAttachment(&depth);
     m_commandBuffer.beginRendering(rendering);
 
-    const auto width = static_cast<float>(extent.width);
-    const auto height = static_cast<float>(extent.height);
     const vk::Viewport viewport(0.0f, 0.0f, width, height, 0.0f, 1.0f);
     m_commandBuffer.setViewport(0, viewport);
     m_commandBuffer.setScissor(0, renderArea);
     m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_pipeline->Handle());
-    const auto viewProjection = camera.ViewProjectionMatrix(width / height);
     const auto drawMesh = [this](const Mesh &mesh, const glm::mat4 &transform) {
         m_commandBuffer.pushConstants<glm::mat4>(m_pipeline->Layout(), vk::ShaderStageFlagBits::eVertex, 0, transform);
         mesh.RecordDraw(m_commandBuffer);
     };
-    drawMesh(scene.Geometry(), viewProjection);
+    if (layers.Mesh)
+    {
+        drawMesh(scene.Geometry(), viewProjection);
+    }
 
     const auto &pose = scene.WorldFromSensor();
     const auto &origin = scene.ScanGeometry().Info().Origin;
@@ -320,7 +382,16 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         {pose[0][2], pose[1][2], pose[2][2], 0.0},
         {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
     };
-    drawMesh(m_lidarMarker, viewProjection * glm::mat4(sensorModel));
+    drawMesh(m_lidarMarker, viewProjection * glm::mat4(glm::scale(sensorModel, glm::dvec3(scene.LidarScale()))));
+
+    if (drawSplats)
+    {
+        m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_splatPipeline->Handle());
+        const SplatPushConstants parameters{viewProjection, {width, height}};
+        m_commandBuffer.pushConstants<SplatPushConstants>(m_splatPipeline->Layout(), vk::ShaderStageFlagBits::eVertex,
+                                                          0, parameters);
+        splats->RecordDraw(m_commandBuffer);
+    }
 
     const auto &points = scan ? scan : m_latestScan;
     if (points)
@@ -336,6 +407,7 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         m_commandBuffer.draw(kScanPointVertexCount, points->Scan.RayCount, 0, 0);
     }
     m_commandBuffer.endRendering();
+    m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kFrameEndTimestamp);
 
     colorBarrier.setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
         .setDstStageMask(vk::PipelineStageFlagBits2::eNone)

@@ -39,6 +39,16 @@ struct TraceHit
     std::array<float, 2> Barycentrics{};
 };
 
+struct GaussianSplat
+{
+    std::array<float, 3> Center{};
+    float Opacity = 1.0f;
+    std::array<float, 3> AxisU{1.0f, 0.0f, 0.0f};
+    float SigmaU = 1.0f;
+    std::array<float, 3> AxisV{0.0f, 1.0f, 0.0f};
+    float SigmaV = 1.0f;
+};
+
 // Row-major 4x4 world-from-sensor transform, in the same world frame as the scene (e.g. KITTI-360 T_W_V).
 // Must be rigid: an orthonormal rotation, a translation, and a last row of 0 0 0 1.
 using Pose = std::array<std::array<double, 4>, 4>;

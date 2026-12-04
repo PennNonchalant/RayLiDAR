@@ -75,6 +75,7 @@ struct ScanScene::Impl
     std::vector<std::uint8_t> UntrustedTriangles;
     std::vector<std::array<std::uint8_t, 3>> VertexColors;
     float Radius = 0.0f;
+    std::vector<std::array<float, 3>> SplatColors;
 };
 
 ScanScene::ScanScene(std::unique_ptr<Impl> impl) : m_impl(std::move(impl))
@@ -100,6 +101,12 @@ MeshGeometryView ScanScene::MeshGeometry() const
     const auto geometry = m_impl->Geometry.Mesh()->Geometry(0);
     return {geometry.VertexBuffer.Handle(), geometry.IndexBuffer.Handle(), geometry.VertexOffset, geometry.IndexOffset,
             geometry.VertexCount,           geometry.IndexCount,           m_impl->VertexColors,  m_impl->Radius};
+}
+
+GaussianGeometryView ScanScene::GaussianGeometry() const
+{
+    const auto &gaussians = *m_impl->Geometry.Gaussians();
+    return {gaussians.GaussianBuffer().Handle(), gaussians.GaussianCount(), m_impl->SplatColors};
 }
 
 struct Simulator::Impl
@@ -230,6 +237,10 @@ ScanScene Simulator::LoadScene(const SceneDescription &description)
     {
         scene->VertexColors = std::move(mesh.VertexColors);
         scene->Radius = MeshRadius(positions);
+    }
+    if (description.EnableGaussianDrawing)
+    {
+        scene->SplatColors = std::move(gaussians.Colors);
     }
     return ScanScene(std::move(scene));
 }

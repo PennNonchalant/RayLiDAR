@@ -15,6 +15,7 @@ struct GraphicsPipelineDescription
     vk::Format ColorFormat = vk::Format::eUndefined;
     vk::Format DepthFormat = vk::Format::eUndefined;
     vk::PushConstantRange PushConstantRange{};
+    bool PremultipliedAlphaBlending = false;
 };
 
 class GraphicsPipeline

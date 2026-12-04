@@ -153,8 +153,9 @@ GaussianScene::ProxyDispatch::ProxyDispatch(const vulkan::VulkanContext &context
 GaussianScene::GaussianScene(const vulkan::VulkanContext &context, const GaussianSceneDescription &description)
     : m_sigmaCutoff(description.SigmaCutoff), m_gaussianCount(static_cast<std::uint32_t>(description.Gaussians.size())),
       m_gaussiansPerBatch(description.BlasGroupSizeLog2 == 0 ? m_gaussianCount : 1u << description.BlasGroupSizeLog2),
-      m_gaussianBuffer(context, {description.Gaussians.size_bytes(),
-                                 vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eStorageBuffer})
+      m_gaussianBuffer(context, {description.Gaussians.size_bytes(), vk::BufferUsageFlagBits::eTransferDst |
+                                                                         vk::BufferUsageFlagBits::eStorageBuffer |
+                                                                         vk::BufferUsageFlagBits::eTransferSrc})
 {
     const bool useGpuProxy = !description.ProxyShader.empty();
     const auto geometryUsage =
