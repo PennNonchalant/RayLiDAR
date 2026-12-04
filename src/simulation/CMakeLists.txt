@@ -1,11 +1,12 @@
 add_library(raylidar_simulation STATIC
     GpuRayGenerator.cpp
-    HybridScan.cpp
     KittiBundle.cpp
     LidarFrame.cpp
+    LidarScanReadback.cpp
     LidarSensor.cpp
     LidarSimulator.cpp
     PlyIO.cpp
+    ScanScene.cpp
     SceneCoordinates.cpp
     TriangleTrust.cpp
 )

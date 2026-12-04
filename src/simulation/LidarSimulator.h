@@ -3,71 +3,59 @@
 #include "GpuRayGenerator.h"
 #include "LidarSensor.h"
 #include "rt/RayQueryTracer.h"
-#include "rt/TraceTypes.h"
 #include "vulkan/Buffer.h"
-#include "vulkan/CommandContext.h"
-#include "vulkan/Shader.h"
 
 #include <vulkan/vulkan_raii.hpp>
 
-#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
-#include <span>
-#include <vector>
-
-namespace raylidar::rt
-{
-class MeshScene;
-class GaussianScene;
-} // namespace raylidar::rt
 
 namespace raylidar::simulation
 {
-// Per-stage cost of one Scan() call, in milliseconds.
-struct ScanTimings
-{
-    double Upload = 0.0;     // CPU: copy rays into the upload buffer
-    double RayGen = 0.0;     // GPU: ray generation dispatch, only when rays are generated on the GPU
-    double Trace = 0.0;      // GPU: ray query dispatch (timestamps)
-    double CopyHits = 0.0;   // GPU: hit buffer -> readback buffer (timestamps)
-    double SubmitWait = 0.0; // CPU: record, submit and wait for the GPU
-    double Readback = 0.0;   // CPU: read hits and build points
-    double Routing = 0.0;    // CPU, hybrid only: pick the rays for the Gaussian pass and merge both passes
-    double Total = 0.0;      // CPU: the whole Scan() call
+class ScanScene;
 
-    ScanTimings &operator+=(const ScanTimings &other);
+enum class ScanMode : std::uint8_t
+{
+    Mesh,
+    Gaussian,
+    Hybrid
 };
 
-struct ScanResult
+enum class ScanTimestamp : std::uint32_t
 {
-    std::vector<rt::Hit> Hits;
-
-    std::vector<std::array<float, 3>> Points;
-
-    ScanTimings Timings;
+    RayGenBegin,
+    RayGenEnd,
+    MeshTraceEnd,
+    GaussianTraceEnd,
+    HitCopyEnd,
+    Count
 };
 
-struct SensorRays
+struct LidarScanDescription
 {
-    const LidarSensor &Sensor;
-    const Transform &SensorToWorld;
-    std::span<const std::uint32_t> Indices{};
+    std::filesystem::path MeshShader{};
+    std::filesystem::path GaussianShader{};
+    std::filesystem::path RayGenShader{};
+    rt::GaussianTraceOptions GaussianOptions{};
+    std::uint32_t MaxRayCount = 0;
+    std::size_t GaussianRaysPerDispatch = 0;
+    float AlphaThreshold = 0.0f;
+};
 
-    [[nodiscard]]
-    std::size_t Count() const
-    {
-        return Indices.empty() ? Sensor.RayCount() : Indices.size();
-    }
+struct GpuScanView
+{
+    vk::Buffer Rays{};
+    vk::Buffer Hits{};
+    std::uint32_t RayCount = 0;
 };
 
 class LidarSimulator
 {
   public:
-    LidarSimulator(const vulkan::VulkanContext &context, const std::filesystem::path &traceShaderPath,
-                   std::uint32_t maxRayCount, rt::RayQueryMode mode = rt::RayQueryMode::Mesh,
-                   rt::GaussianTraceOptions gaussianOptions = {});
+    LidarSimulator(const vulkan::VulkanContext &context, const LidarSensor &sensor,
+                   const LidarScanDescription &description);
 
     LidarSimulator(const LidarSimulator &) = delete;
     LidarSimulator &operator=(const LidarSimulator &) = delete;
@@ -78,50 +66,31 @@ class LidarSimulator
     ~LidarSimulator() = default;
 
     [[nodiscard]]
-    ScanResult Scan(const rt::MeshScene &scene, std::span<const rt::Ray> rays);
+    std::uint32_t RayCapacity() const noexcept
+    {
+        return m_maxRayCount;
+    }
 
     [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, std::span<const rt::Ray> rays, float alphaThreshold);
-
-    // Creates the GPU ray generator and a device-local ray buffer. Required before Scan(scene, sensor, pose).
-    void EnableGpuRayGeneration(const std::filesystem::path &rayGenShaderPath, const LidarSensor &sensor);
-
-    // Generates the sensor's rays on the GPU and traces them in the same submission: no CPU ray generation and no
-    // ray upload. Points are rebuilt on the CPU from the sensor directions and the pose.
-    [[nodiscard]]
-    ScanResult Scan(const rt::MeshScene &scene, const LidarSensor &sensor, const Transform &sensorToWorld);
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                           const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps = {});
 
     [[nodiscard]]
-    ScanResult Scan(const rt::GaussianScene &scene, const SensorRays &rays, float alphaThreshold, std::size_t first,
-                    std::size_t count);
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                           const Transform &localFromSensor, vk::QueryPool timestamps = {});
 
   private:
-    // Traces rayCount rays already in rays (or written there by recordRays in the same submission) and reads the
-    // hits back. Does not build points.
-    template <typename SceneType, typename Parameters, typename RecordRays>
-    ScanResult TraceRays(const SceneType &scene, const vulkan::Buffer &rays, std::uint32_t rayCount,
-                         Parameters parameters, const RecordRays &recordRays);
+    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+                            const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps);
 
-    // Uploads rays from the CPU, traces them and builds points.
-    template <typename SceneType, typename Parameters>
-    ScanResult ScanUploadedRays(const SceneType &scene, std::span<const rt::Ray> rays, Parameters parameters);
-
-    template <typename SceneType, typename Parameters>
-    ScanResult ScanGeneratedRays(const SceneType &scene, const SensorRays &rays, Parameters parameters,
-                                 std::size_t first, std::size_t count);
-
-    const vulkan::VulkanContext &m_context;
+    const LidarSensor &m_sensor;
     std::uint32_t m_maxRayCount = 0;
+    std::size_t m_gaussianRaysPerDispatch = 0;
+    float m_alphaThreshold = 0.0f;
 
-    vulkan::Shader m_shader;
-    rt::RayQueryTracer m_tracer;
-
-    vulkan::Buffer m_rayBuffer;
+    std::optional<rt::RayQueryTracer> m_meshTracer;
+    std::optional<rt::RayQueryTracer> m_gaussianTracer;
     vulkan::Buffer m_hitBuffer;
-    vulkan::Buffer m_readbackBuffer;
-
-    vulkan::CommandContext m_commands;
-    vk::raii::QueryPool m_timestampPool = nullptr;
 
     std::optional<vulkan::Buffer> m_deviceRayBuffer;
     std::optional<GpuRayGenerator> m_rayGenerator;

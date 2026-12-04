@@ -43,6 +43,7 @@ void ValidateDescription(const MeshSceneDescription &description)
 } // namespace
 
 MeshScene::MeshScene(const vulkan::VulkanContext &context, const MeshSceneDescription &description)
+    : m_enableDrawing(description.EnableDrawing)
 {
     ValidateDescription(description);
 
@@ -52,14 +53,22 @@ MeshScene::MeshScene(const vulkan::VulkanContext &context, const MeshSceneDescri
     m_uploadBuffers.reserve(description.Meshes.size() * 2);
     m_blas.reserve(description.Meshes.size());
 
+    vk::BufferUsageFlags vertexUsage = vk::BufferUsageFlagBits::eTransferDst;
+    vk::BufferUsageFlags indexUsage = vk::BufferUsageFlagBits::eTransferDst;
+    if (m_enableDrawing)
+    {
+        vertexUsage |= vk::BufferUsageFlagBits::eVertexBuffer;
+        indexUsage |= vk::BufferUsageFlagBits::eIndexBuffer;
+    }
+
     for (const auto &mesh : description.Meshes)
     {
         const auto vertexBytes = std::as_bytes(mesh.Positions);
         const auto indexBytes = std::as_bytes(mesh.Indices);
 
         m_meshes.push_back(MeshResources{
-            MakeTriangleBuildInputBuffer(context, vertexBytes.size()),
-            MakeTriangleBuildInputBuffer(context, indexBytes.size()),
+            MakeTriangleBuildInputBuffer(context, vertexBytes.size(), vertexUsage),
+            MakeTriangleBuildInputBuffer(context, indexBytes.size(), indexUsage),
             static_cast<std::uint32_t>(mesh.Positions.size()),
             static_cast<std::uint32_t>(mesh.Indices.size()),
         });
@@ -93,9 +102,16 @@ void MeshScene::RecordBuild(const vk::raii::CommandBuffer &commandBuffer, ASBuil
                                  vk::BufferCopy(0, 0, mesh.IndexBuffer.Size()));
     }
 
+    vk::PipelineStageFlags2 destinationStages = vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR;
+    vk::AccessFlags2 destinationAccess = vk::AccessFlagBits2::eShaderRead;
+    if (m_enableDrawing)
+    {
+        destinationStages |=
+            vk::PipelineStageFlagBits2::eVertexAttributeInput | vk::PipelineStageFlagBits2::eIndexInput;
+        destinationAccess |= vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eIndexRead;
+    }
     vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite,
-                                vk::PipelineStageFlagBits2::eAccelerationStructureBuildKHR,
-                                vk::AccessFlagBits2::eShaderRead);
+                                destinationStages, destinationAccess);
 
     for (std::size_t meshIndex = 0; meshIndex < m_meshes.size(); ++meshIndex)
     {

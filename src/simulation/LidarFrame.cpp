@@ -22,12 +22,12 @@ template <typename T> void WriteArray(std::ofstream &stream, const std::vector<T
 } // namespace
 
 LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, std::span<const rt::Hit> hits,
-                          std::span<const HitSource> sources, std::span<const std::uint8_t> untrustedTriangles)
+                          std::span<const std::uint8_t> untrustedTriangles)
 {
     const auto directions = sensor.LocalDirections();
-    if (hits.size() != directions.size() || sources.size() != directions.size())
+    if (hits.size() != directions.size())
     {
-        throw std::invalid_argument("LidarFrame needs one hit and one source per sensor ray.");
+        throw std::invalid_argument("LidarFrame needs one hit per sensor ray.");
     }
 
     LidarFrame frame;
@@ -43,7 +43,7 @@ LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, s
     for (std::size_t index = 0; index < directions.size(); ++index)
     {
         const auto &hit = hits[index];
-        if (hit.Valid == 0)
+        if (hit.Source == rt::HitSource::None)
         {
             continue;
         }
@@ -52,9 +52,9 @@ LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, s
         const auto &direction = directions[index];
         frame.Ranges[index] = hit.T;
         frame.Points[index] = {hit.T * direction[0], hit.T * direction[1], hit.T * direction[2]};
-        frame.Sources[index] = sources[index];
+        frame.Sources[index] = static_cast<HitSource>(hit.Source);
 
-        if (sources[index] == HitSource::Mesh && hit.PrimitiveId < untrustedTriangles.size())
+        if (hit.Source == rt::HitSource::Mesh && hit.PrimitiveId < untrustedTriangles.size())
         {
             frame.Trust[index] =
                 untrustedTriangles[hit.PrimitiveId] != 0 ? SurfaceTrust::Untrusted : SurfaceTrust::Trusted;
@@ -62,19 +62,6 @@ LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, s
     }
 
     return frame;
-}
-
-std::vector<HitSource> SourcesFor(std::span<const rt::Hit> hits, HitSource source)
-{
-    std::vector<HitSource> sources(hits.size(), HitSource::None);
-    for (std::size_t index = 0; index < hits.size(); ++index)
-    {
-        if (hits[index].Valid != 0)
-        {
-            sources[index] = source;
-        }
-    }
-    return sources;
 }
 
 void WriteLidarFrame(const std::filesystem::path &path, const LidarFrame &frame)

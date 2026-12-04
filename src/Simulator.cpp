@@ -1,22 +1,20 @@
 #include <raylidar/Simulator.h>
 
-#include "rt/ASBuilder.h"
 #include "rt/GaussianScene.h"
 #include "rt/MeshScene.h"
-#include "simulation/HybridScan.h"
 #include "simulation/KittiBundle.h"
 #include "simulation/LidarFrame.h"
+#include "simulation/LidarScanReadback.h"
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
+#include "simulation/ScanScene.h"
 #include "simulation/SceneCoordinates.h"
 #include "simulation/TriangleTrust.h"
-#include "vulkan/CommandContext.h"
 #include "vulkan/VulkanContext.h"
 
 #include <chrono>
 #include <cstddef>
-#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -30,7 +28,7 @@ using Clock = std::chrono::steady_clock;
 constexpr const char *kMeshTraceShader = "LidarTrace.spv";
 constexpr const char *kRayGenShader = "LidarRayGen.spv";
 constexpr const char *kGaussianTraceShader = "GaussianTrace.spv";
-constexpr std::size_t kGaussianRaysPerChunk = 32768;
+constexpr std::size_t kGaussianRaysPerDispatch = 32768;
 
 double MillisecondsSince(Clock::time_point start)
 {
@@ -44,6 +42,10 @@ template <typename A, typename B> constexpr bool SameValue(A a, B b)
 {
     return static_cast<int>(a) == static_cast<int>(b);
 }
+
+static_assert(SameValue(SceneMode::Mesh, simulation::ScanMode::Mesh) &&
+              SameValue(SceneMode::Gaussian, simulation::ScanMode::Gaussian) &&
+              SameValue(SceneMode::Hybrid, simulation::ScanMode::Hybrid));
 
 static_assert(std::is_same_v<std::underlying_type_t<HitSource>, std::underlying_type_t<simulation::HitSource>>);
 static_assert(SameValue(HitSource::None, simulation::HitSource::None) &&
@@ -88,7 +90,6 @@ ScanTimings ToPublicTimings(const simulation::ScanTimings &timings, double gener
     result.CopyHits = timings.CopyHits;
     result.SubmitWait = timings.SubmitWait;
     result.Readback = timings.Readback;
-    result.Routing = timings.Routing;
     return result; // Total is measured by the caller around the whole scan.
 }
 
@@ -182,223 +183,19 @@ LocalScene LoadLocalScene(const SimulatorConfig &config)
     return scene;
 }
 
-// Builds every acceleration structure in one submission, then frees the upload buffers.
-void BuildAccelerationStructures(const vulkan::VulkanContext &context, std::optional<rt::MeshScene> &mesh,
-                                 std::optional<rt::GaussianScene> &gaussians)
-{
-    rt::ASBuilder builder(context);
-    vulkan::CommandContext commands(context);
-    const auto &commandBuffer = commands.Begin();
-    if (mesh)
-    {
-        mesh->RecordBuild(commandBuffer, builder);
-    }
-    if (gaussians)
-    {
-        gaussians->RecordBuild(commandBuffer, builder);
-    }
-    commands.End();
-    commands.SubmitAndWait();
-
-    if (mesh)
-    {
-        mesh->ReleaseUploadResources();
-    }
-    if (gaussians)
-    {
-        gaussians->ReleaseUploadResources();
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Scan backends: one per SceneMode. Adding a mode means adding a backend; Simulator itself does not change.
-
-struct BackendScan
-{
-    simulation::ScanResult Result;
-    std::vector<simulation::HitSource> Sources; // one per ray
-    double GenerateMilliseconds = 0.0;          // CPU ray generation, 0 when the GPU generates the rays
-};
-
-class ScanBackend
-{
-  public:
-    virtual ~ScanBackend() = default;
-
-    ScanBackend(const ScanBackend &) = delete;
-    ScanBackend &operator=(const ScanBackend &) = delete;
-    ScanBackend(ScanBackend &&) = delete;
-    ScanBackend &operator=(ScanBackend &&) = delete;
-
-    [[nodiscard]]
-    virtual BackendScan Scan(const simulation::Transform &sensorToWorld) = 0;
-
-    [[nodiscard]]
-    virtual bool UsesGpuRayGeneration() const noexcept
-    {
-        return false;
-    }
-
-  protected:
-    ScanBackend() = default;
-};
-
-struct GeneratedRays
-{
-    std::vector<rt::Ray> Rays;
-    double Milliseconds = 0.0;
-};
-
-GeneratedRays GenerateRays(const simulation::LidarSensor &sensor, const simulation::Transform &sensorToWorld)
-{
-    const auto start = Clock::now();
-    GeneratedRays generated;
-    generated.Rays = sensor.GenerateRays(sensorToWorld);
-    generated.Milliseconds = MillisecondsSince(start);
-    return generated;
-}
-
-class MeshBackend final : public ScanBackend
-{
-  public:
-    MeshBackend(const vulkan::VulkanContext &context, const rt::MeshScene &scene, const simulation::LidarSensor &sensor,
-                const ShaderPaths &shaders)
-        : m_scene(scene), m_sensor(sensor), m_simulator(context, shaders.MeshTrace, sensor.RayCount())
-    {
-        if (!shaders.RayGen.empty())
-        {
-            m_simulator.EnableGpuRayGeneration(shaders.RayGen, sensor);
-            m_gpuRayGeneration = true;
-        }
-    }
-
-    BackendScan Scan(const simulation::Transform &sensorToWorld) override
-    {
-        BackendScan scan;
-        if (m_gpuRayGeneration)
-        {
-            scan.Result = m_simulator.Scan(m_scene, m_sensor, sensorToWorld);
-        }
-        else
-        {
-            const auto generated = GenerateRays(m_sensor, sensorToWorld);
-            scan.GenerateMilliseconds = generated.Milliseconds;
-            scan.Result = m_simulator.Scan(m_scene, generated.Rays);
-        }
-        scan.Sources = simulation::SourcesFor(scan.Result.Hits, simulation::HitSource::Mesh);
-        return scan;
-    }
-
-    bool UsesGpuRayGeneration() const noexcept override
-    {
-        return m_gpuRayGeneration;
-    }
-
-  private:
-    const rt::MeshScene &m_scene;
-    const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_simulator;
-    bool m_gpuRayGeneration = false;
-};
-
-class GaussianBackend final : public ScanBackend
-{
-  public:
-    GaussianBackend(const vulkan::VulkanContext &context, const rt::GaussianScene &scene,
-                    const simulation::LidarSensor &sensor, const ShaderPaths &shaders, float alphaThreshold)
-        : m_scene(scene), m_sensor(sensor),
-          m_simulator(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
-          m_alphaThreshold(alphaThreshold)
-    {
-    }
-
-    BackendScan Scan(const simulation::Transform &sensorToWorld) override
-    {
-        const auto generated = GenerateRays(m_sensor, sensorToWorld);
-
-        BackendScan scan;
-        scan.GenerateMilliseconds = generated.Milliseconds;
-        scan.Result =
-            simulation::ScanGaussians(m_simulator, m_scene, generated.Rays, m_alphaThreshold, kGaussianRaysPerChunk);
-        scan.Sources = simulation::SourcesFor(scan.Result.Hits, simulation::HitSource::Gaussian);
-        return scan;
-    }
-
-  private:
-    const rt::GaussianScene &m_scene;
-    const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_simulator;
-    float m_alphaThreshold;
-};
-
-// Mesh first; only the rays that miss the mesh go to the Gaussians (see HybridScanner for why untrusted triangles
-// are not re-routed).
-class HybridBackend final : public ScanBackend
-{
-  public:
-    HybridBackend(const vulkan::VulkanContext &context, const rt::MeshScene &meshScene,
-                  const rt::GaussianScene &gaussianScene, const simulation::LidarSensor &sensor,
-                  const ShaderPaths &shaders, float alphaThreshold)
-        : m_meshScene(meshScene), m_gaussianScene(gaussianScene), m_sensor(sensor),
-          m_meshSimulator(context, shaders.MeshTrace, sensor.RayCount()),
-          m_gaussianSimulator(context, shaders.GaussianTrace, sensor.RayCount(), rt::RayQueryMode::Gaussian),
-          m_scanner(m_meshSimulator, m_gaussianSimulator, kGaussianRaysPerChunk), m_alphaThreshold(alphaThreshold)
-    {
-    }
-
-    BackendScan Scan(const simulation::Transform &sensorToWorld) override
-    {
-        const auto generated = GenerateRays(m_sensor, sensorToWorld);
-        auto hybrid = m_scanner.Scan(m_meshScene, m_gaussianScene, generated.Rays, m_alphaThreshold);
-
-        BackendScan scan;
-        scan.GenerateMilliseconds = generated.Milliseconds;
-        scan.Result = std::move(hybrid.Result);
-        scan.Sources = std::move(hybrid.Sources);
-        return scan;
-    }
-
-  private:
-    const rt::MeshScene &m_meshScene;
-    const rt::GaussianScene &m_gaussianScene;
-    const simulation::LidarSensor &m_sensor;
-    simulation::LidarSimulator m_meshSimulator;
-    simulation::LidarSimulator m_gaussianSimulator;
-    simulation::HybridScanner m_scanner; // refers to both simulators above, so it is declared after them
-    float m_alphaThreshold;
-};
-
-std::unique_ptr<ScanBackend> CreateBackend(SceneMode mode, const vulkan::VulkanContext &context,
-                                           const std::optional<rt::MeshScene> &meshScene,
-                                           const std::optional<rt::GaussianScene> &gaussianScene,
-                                           const simulation::LidarSensor &sensor, const ShaderPaths &shaders,
-                                           const GaussianTraceConfig &gaussian)
-{
-    if (mode == SceneMode::Mesh)
-    {
-        return std::make_unique<MeshBackend>(context, *meshScene, sensor, shaders);
-    }
-    if (mode == SceneMode::Gaussian)
-    {
-        return std::make_unique<GaussianBackend>(context, *gaussianScene, sensor, shaders, gaussian.AlphaThreshold);
-    }
-    return std::make_unique<HybridBackend>(context, *meshScene, *gaussianScene, sensor, shaders,
-                                           gaussian.AlphaThreshold);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Output.
 
 ScanOutput MakeScanOutput(const simulation::LidarSensor &sensor, const std::array<double, 3> &origin,
                           std::span<const std::uint8_t> untrustedTriangles, const Pose &worldFromSensor,
-                          BackendScan scan)
+                          const simulation::ScanResult &scan)
 {
-    auto frame = simulation::MakeLidarFrame(sensor, simulation::VelodynePose{0, worldFromSensor}, scan.Result.Hits,
-                                            scan.Sources, untrustedTriangles);
+    auto frame =
+        simulation::MakeLidarFrame(sensor, simulation::VelodynePose{0, worldFromSensor}, scan.Hits, untrustedTriangles);
 
     ScanOutput output;
-    output.Points.reserve(scan.Result.Points.size());
-    for (const auto &point : scan.Result.Points)
+    output.Points.reserve(scan.Points.size());
+    for (const auto &point : scan.Points)
     {
         output.Points.push_back({point[0] + origin[0], point[1] + origin[1], point[2] + origin[2]});
     }
@@ -410,7 +207,6 @@ ScanOutput MakeScanOutput(const simulation::LidarSensor &sensor, const std::arra
     output.WorldFromSensor = worldFromSensor;
     output.BeamCount = frame.BeamCount;
     output.AzimuthCount = frame.AzimuthCount;
-    output.Timings = ToPublicTimings(scan.Result.Timings, scan.GenerateMilliseconds);
     return output;
 }
 } // namespace
@@ -420,7 +216,20 @@ ScanOutput MakeScanOutput(const simulation::LidarSensor &sensor, const std::arra
 struct Simulator::Impl
 {
     Impl(const SimulatorConfig &config, const ShaderPaths &shaders)
-        : Mode(config.Mode), Sensor(ToSensorDescription(config.Sensor))
+        : Mode(config.Mode), Sensor(ToSensorDescription(config.Sensor)),
+          Scene(BuildScene(config, shaders.GaussianTrace)),
+          Recorder(Context, Sensor,
+                   {.MeshShader = shaders.MeshTrace,
+                    .GaussianShader = shaders.GaussianTrace,
+                    .RayGenShader = shaders.RayGen,
+                    .MaxRayCount = Sensor.RayCount(),
+                    .GaussianRaysPerDispatch = kGaussianRaysPerDispatch,
+                    .AlphaThreshold = config.Gaussian.AlphaThreshold}),
+          Readback(Context, Recorder, Sensor), GpuRayGeneration(!shaders.RayGen.empty())
+    {
+    }
+
+    simulation::ScanScene BuildScene(const SimulatorConfig &config, const std::filesystem::path &gaussianTraceShader)
     {
         const auto scene = LoadLocalScene(config);
         Origin = scene.Origin;
@@ -434,29 +243,25 @@ struct Simulator::Impl
                 simulation::FindUntrustedTriangles(scene.MeshPositions, scene.MeshIndices, scene.Gaussians).Untrusted;
         }
 
+        const rt::MeshDescription mesh{scene.MeshPositions, scene.MeshIndices};
+        const rt::MeshInstanceDescription instance{};
+        simulation::ScanSceneDescription description;
         if (hasMesh)
         {
-            const rt::MeshDescription mesh{scene.MeshPositions, scene.MeshIndices};
-            const rt::MeshInstanceDescription instance{};
-            rt::MeshSceneDescription description;
-            description.Meshes = std::span(&mesh, 1);
-            description.Instances = std::span(&instance, 1);
-            MeshWorld.emplace(Context, description);
+            description.Mesh = rt::MeshSceneDescription{std::span(&mesh, 1), std::span(&instance, 1)};
         }
 
         if (NeedsGaussians(Mode))
         {
-            const auto proxyShader = shaders.GaussianTrace.parent_path() / rt::kGaussianProxyShader;
-            const rt::GaussianSceneDescription description{
+            const auto proxyShader = gaussianTraceShader.parent_path() / rt::kGaussianProxyShader;
+            description.Gaussians = rt::GaussianSceneDescription{
                 .Gaussians = scene.Gaussians,
                 .SigmaCutoff = config.Gaussian.SigmaCutoff,
                 .ProxyShader = std::filesystem::is_regular_file(proxyShader) ? proxyShader : std::filesystem::path{},
             };
-            GaussianWorld.emplace(Context, description);
         }
 
-        BuildAccelerationStructures(Context, MeshWorld, GaussianWorld);
-        Backend = CreateBackend(Mode, Context, MeshWorld, GaussianWorld, Sensor, shaders, config.Gaussian);
+        return simulation::ScanScene(Context, description);
     }
 
     SceneMode Mode;
@@ -464,11 +269,11 @@ struct Simulator::Impl
     std::array<double, 3> Origin{};
     std::vector<std::uint8_t> UntrustedTriangles; // one per mesh triangle; empty without Gaussians
 
-    // Destroyed bottom-up: the backend before the scenes it traces, the scenes before the Vulkan context.
     vulkan::VulkanContext Context;
-    std::optional<rt::MeshScene> MeshWorld;
-    std::optional<rt::GaussianScene> GaussianWorld;
-    std::unique_ptr<ScanBackend> Backend;
+    simulation::ScanScene Scene;
+    simulation::LidarSimulator Recorder;
+    simulation::LidarScanReadback Readback;
+    bool GpuRayGeneration = false;
 };
 
 Simulator::Simulator(const SimulatorConfig &config)
@@ -500,8 +305,20 @@ ScanOutput Simulator::Scan(const Pose &worldFromSensor)
     auto &impl = *m_impl;
     const auto sensorToWorld = simulation::ToLocalTransform(worldFromSensor, impl.Origin);
 
-    auto output = MakeScanOutput(impl.Sensor, impl.Origin, impl.UntrustedTriangles, worldFromSensor,
-                                 impl.Backend->Scan(sensorToWorld));
+    const auto mode = static_cast<simulation::ScanMode>(impl.Mode);
+    double generateMilliseconds = 0.0;
+    const auto scan = [&] {
+        if (impl.GpuRayGeneration)
+        {
+            return impl.Readback.Scan(impl.Scene, mode, sensorToWorld);
+        }
+        const auto generateStart = Clock::now();
+        const auto rays = impl.Sensor.GenerateRays(sensorToWorld);
+        generateMilliseconds = MillisecondsSince(generateStart);
+        return impl.Readback.Scan(impl.Scene, mode, rays);
+    }();
+    auto output = MakeScanOutput(impl.Sensor, impl.Origin, impl.UntrustedTriangles, worldFromSensor, scan);
+    output.Timings = ToPublicTimings(scan.Timings, generateMilliseconds);
     output.Timings.Total = MillisecondsSince(start);
     return output;
 }
@@ -518,7 +335,7 @@ SceneMode Simulator::Mode() const noexcept
 
 bool Simulator::UsesGpuRayGeneration() const noexcept
 {
-    return m_impl->Backend->UsesGpuRayGeneration();
+    return m_impl->GpuRayGeneration;
 }
 
 void Simulator::WriteFrame(const std::filesystem::path &path, const ScanOutput &output, std::uint32_t frameIndex)

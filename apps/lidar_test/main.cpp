@@ -1,9 +1,10 @@
-#include "rt/ASBuilder.h"
 #include "rt/MeshScene.h"
 #include "simulation/GpuRayGenerator.h"
+#include "simulation/LidarScanReadback.h"
 #include "simulation/LidarSensor.h"
 #include "simulation/LidarSimulator.h"
 #include "simulation/PlyIO.h"
+#include "simulation/ScanScene.h"
 #include "simulation/TriangleTrust.h"
 #include "vulkan/Buffer.h"
 #include "vulkan/CommandContext.h"
@@ -202,21 +203,16 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
     sceneDescription.Meshes = std::span(&mesh, 1);
     sceneDescription.Instances = std::span(&instance, 1);
 
-    raylidar::rt::MeshScene scene(context, sceneDescription);
-    {
-        raylidar::rt::ASBuilder builder(context);
-        raylidar::vulkan::CommandContext buildCommands(context);
-        scene.RecordBuild(buildCommands.Begin(), builder);
-        buildCommands.End();
-        buildCommands.SubmitAndWait();
-        scene.ReleaseUploadResources();
-    }
+    const sim::ScanScene scene(context, {.Mesh = sceneDescription});
 
     const sim::LidarSensor sensor(sim::LidarSensorDescription{});
     const auto rays = sensor.GenerateRays(sim::kIdentityTransform);
 
-    sim::LidarSimulator simulator(context, shaderPath, sensor.RayCount());
-    const auto result = simulator.Scan(scene, rays);
+    sim::LidarSimulator recorder(
+        context, sensor,
+        {.MeshShader = shaderPath, .RayGenShader = rayGenShaderPath, .MaxRayCount = sensor.RayCount()});
+    sim::LidarScanReadback simulator(context, recorder, sensor);
+    const auto result = simulator.Scan(scene, sim::ScanMode::Mesh, rays);
 
     const auto checkWall = [&rays, &sensor](const sim::ScanResult &scan, std::string_view name) {
         std::size_t expectedHits = 0;
@@ -245,7 +241,9 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
                     std::abs(y) < halfSize && std::abs(z) < halfSize && expectedT <= sensor.Description().RangeMax;
             }
 
-            Check((hit.Valid != 0) == expectHit, "Hit mismatch at ray " + std::to_string(index) + ".");
+            using raylidar::rt::HitSource;
+            const auto expectedSource = expectHit ? HitSource::Mesh : HitSource::None;
+            Check(hit.Source == expectedSource, "Hit source mismatch at ray " + std::to_string(index) + ".");
 
             if (expectHit)
             {
@@ -265,8 +263,7 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
 
     if (!rayGenShaderPath.empty())
     {
-        simulator.EnableGpuRayGeneration(rayGenShaderPath, sensor);
-        const auto gpuResult = simulator.Scan(scene, sensor, sim::kIdentityTransform);
+        const auto gpuResult = simulator.Scan(scene, sim::ScanMode::Mesh, sim::kIdentityTransform);
         checkWall(gpuResult, "GPU rays");
 
         // Points are rebuilt on the CPU for GPU rays; they must land on the wall like the CPU-ray points.
@@ -286,7 +283,7 @@ void RunWallTest(const std::filesystem::path &shaderPath, const std::filesystem:
 // GPU: rays generated on the GPU must match LidarSensor's CPU rays for a non-trivial pose.
 void RunRayGenTest(const std::filesystem::path &shaderPath)
 {
-    const sim::LidarSensorDescription description{};
+    const sim::LidarSensorDescription description{.BeamCount = 63, .AzimuthCount = 2049};
     const sim::LidarSensor sensor(description);
 
     // Yaw of 30 degrees plus a translation far from the origin, like a real local pose.
@@ -318,55 +315,41 @@ void RunRayGenTest(const std::filesystem::path &shaderPath)
     readbackDescription.MemoryUsage = raylidar::vulkan::BufferMemoryUsage::Readback;
     const raylidar::vulkan::Buffer readbackBuffer(context, readbackDescription);
 
-    const std::array<std::uint32_t, 4> indices{sensor.RayCount() - 1, 0, 2048, 32769};
-    raylidar::vulkan::BufferDescription indexDescription;
-    indexDescription.Size = sizeof(indices);
-    indexDescription.Usage = vk::BufferUsageFlagBits::eStorageBuffer;
-    indexDescription.MemoryUsage = raylidar::vulkan::BufferMemoryUsage::Upload;
-    raylidar::vulkan::Buffer indexBuffer(context, indexDescription);
-    indexBuffer.Write(std::as_bytes(std::span(indices)));
-    generator.SetBuffers(rayBuffer, indexBuffer);
+    generator.SetBuffer(rayBuffer);
 
     const vk::raii::QueryPool timestamps(context.Device(), vk::QueryPoolCreateInfo({}, vk::QueryType::eTimestamp, 2));
     raylidar::vulkan::CommandContext commands(context);
     float maxDirectionError = 0.0f;
 
-    const auto checkRays = [&](std::uint32_t first, std::uint32_t count, bool indexed) {
-        const auto &commandBuffer = commands.Begin();
-        const vk::DeviceSize bytes = count * sizeof(raylidar::rt::Ray);
-        commandBuffer.resetQueryPool(*timestamps, 0, 2);
-        commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *timestamps, 0);
-        generator.Record(commandBuffer, description, pose, first, count, indexed);
-        commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *timestamps, 1);
+    const auto &commandBuffer = commands.Begin();
+    commandBuffer.resetQueryPool(*timestamps, 0, 2);
+    commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *timestamps, 0);
+    generator.Record(commandBuffer, pose);
+    commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eComputeShader, *timestamps, 1);
 
-        raylidar::vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eComputeShader,
-                                              vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eCopy,
-                                              vk::AccessFlagBits2::eTransferRead);
-        commandBuffer.copyBuffer(rayBuffer.Handle(), readbackBuffer.Handle(), vk::BufferCopy(0, 0, bytes));
-        raylidar::vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eCopy,
-                                              vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
-                                              vk::AccessFlagBits2::eHostRead);
-        commands.End();
-        commands.SubmitAndWait();
+    raylidar::vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eComputeShader,
+                                          vk::AccessFlagBits2::eShaderWrite, vk::PipelineStageFlagBits2::eCopy,
+                                          vk::AccessFlagBits2::eTransferRead);
+    commandBuffer.copyBuffer(rayBuffer.Handle(), readbackBuffer.Handle(), vk::BufferCopy(0, 0, rayBytes));
+    raylidar::vulkan::RecordMemoryBarrier(commandBuffer, vk::PipelineStageFlagBits2::eCopy,
+                                          vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost,
+                                          vk::AccessFlagBits2::eHostRead);
+    commands.End();
+    commands.SubmitAndWait();
 
-        std::vector<raylidar::rt::Ray> actual(count);
-        readbackBuffer.Read(std::as_writable_bytes(std::span(actual)));
-        for (std::size_t index = 0; index < actual.size(); ++index)
+    std::vector<raylidar::rt::Ray> actual(expected.size());
+    readbackBuffer.Read(std::as_writable_bytes(std::span(actual)));
+    for (std::size_t index = 0; index < actual.size(); ++index)
+    {
+        const auto &a = actual[index];
+        const auto &e = expected[index];
+        Check(a.Origin == e.Origin, "Origin mismatch at ray " + std::to_string(index) + ".");
+        Check(a.TMin == e.TMin && a.TMax == e.TMax, "Range mismatch at ray " + std::to_string(index) + ".");
+        for (std::size_t axis = 0; axis < 3; ++axis)
         {
-            const auto &a = actual[index];
-            const auto &e = expected[indexed ? indices[index] : first + index];
-            Check(a.Origin == e.Origin, "Origin mismatch at ray " + std::to_string(index) + ".");
-            Check(a.TMin == e.TMin && a.TMax == e.TMax, "Range mismatch at ray " + std::to_string(index) + ".");
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                maxDirectionError = std::max(maxDirectionError, std::abs(a.Direction[axis] - e.Direction[axis]));
-            }
+            maxDirectionError = std::max(maxDirectionError, std::abs(a.Direction[axis] - e.Direction[axis]));
         }
-    };
-
-    checkRays(32768, 67, false);
-    checkRays(0, static_cast<std::uint32_t>(indices.size()), true);
-    checkRays(0, sensor.RayCount(), false);
+    }
     Check(maxDirectionError < 1.0e-4f, "Direction mismatch: max error " + std::to_string(maxDirectionError) + ".");
 
     // CPU generation time for comparison.

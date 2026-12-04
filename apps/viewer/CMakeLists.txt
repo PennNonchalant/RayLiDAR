@@ -28,4 +28,21 @@ if(viewer_multi_config)
 endif()
 raylidar_add_shaders(raylidar_viewer_shaders "${PROJECT_SOURCE_DIR}/shaders/viewer"
                     "${viewer_runtime_directory}/shaders/viewer")
-add_dependencies(raylidar_viewer raylidar_viewer_shaders)
+add_dependencies(raylidar_viewer raylidar_viewer_shaders raylidar_shaders)
+
+if(viewer_multi_config)
+    set(viewer_scan_shaders)
+    foreach(shader IN ITEMS LidarRayGen.spv LidarTrace.spv GaussianProxy.spv GaussianTrace.spv)
+        set(source "${SHADER_BINARY_DIR}/${shader}")
+        set(output "${viewer_runtime_directory}/shaders/${shader}")
+        add_custom_command(
+            OUTPUT "${output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${viewer_runtime_directory}/shaders"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${source}" "${output}"
+            DEPENDS raylidar_shaders "${source}"
+            VERBATIM)
+        list(APPEND viewer_scan_shaders "${output}")
+    endforeach()
+    add_custom_target(raylidar_viewer_scan_shaders DEPENDS ${viewer_scan_shaders})
+    add_dependencies(raylidar_viewer raylidar_viewer_scan_shaders)
+endif()

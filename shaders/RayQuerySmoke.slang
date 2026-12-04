@@ -1,22 +1,4 @@
-struct Ray
-{
-    float3 Origin;
-    float TMin;
-
-    float3 Direction;
-    float TMax;
-};
-
-struct Hit
-{
-    float T;
-    uint Valid;
-
-    uint InstanceId;
-    uint PrimitiveId;
-
-    float2 Barycentrics;
-};
+import common.TraceTypes;
 
 struct TraceParameters
 {
@@ -50,7 +32,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     Hit hit;
     hit.T = ray.TMax;
-    hit.Valid = 0;
+    hit.Source = HitSource.None;
     hit.InstanceId = 0xFFFFFFFFu;
     hit.PrimitiveId = 0xFFFFFFFFu;
     hit.Barycentrics = float2(0.0f, 0.0f);

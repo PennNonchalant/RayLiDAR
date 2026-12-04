@@ -1,4 +1,5 @@
 import common.Gaussian;
+import common.TraceTypes;
 
 [vk::constant_id(0)]
 const uint kHitBatchSize = 16u;
@@ -12,30 +13,14 @@ const bool kPrefixAlphaBound = true;
 [vk::constant_id(3)]
 const bool kTMaxBound = true;
 
-struct Ray
-{
-    float3 Origin;
-    float TMin;
-
-    float3 Direction;
-    float TMax;
-};
-
-struct Hit
-{
-    float T;
-    uint Valid;
-    uint InstanceId;
-    uint PrimitiveId;
-    float2 Barycentrics;
-};
-
 struct GaussianTraceParameters
 {
     uint RayCount;
     uint GaussianIndexStride;
     float SigmaCutoff;
     float AlphaThreshold;
+    uint FirstRay;
+    uint MeshMissesOnly;
 };
 
 [[vk::binding(0, 0)]]
@@ -96,8 +81,13 @@ float CumulativeAlphaBound(GaussianCandidate candidates[kHitBatchSize], uint can
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint index = id.x;
-    if (index >= parameters.RayCount)
+    if (id.x >= parameters.RayCount)
+    {
+        return;
+    }
+
+    uint index = parameters.FirstRay + id.x;
+    if (parameters.MeshMissesOnly != 0u && hits[index].Source == HitSource.Mesh)
     {
         return;
     }
@@ -111,7 +101,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     Hit hit;
     hit.T = ray.TMax;
-    hit.Valid = 0;
+    hit.Source = HitSource.None;
     hit.InstanceId = 0xFFFFFFFFu;
     hit.PrimitiveId = 0xFFFFFFFFu;
     hit.Barycentrics = float2(0.0f, 0.0f);
@@ -230,7 +220,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (accumulatedAlpha >= parameters.AlphaThreshold)
             {
                 hit.T = candidate.T;
-                hit.Valid = 1;
+                hit.Source = HitSource.Gaussian;
                 hits[index] = hit;
                 return;
             }

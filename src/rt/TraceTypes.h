@@ -16,10 +16,17 @@ struct Ray
     float TMax = std::numeric_limits<float>::max();
 };
 
+enum class HitSource : std::uint32_t
+{
+    None = 0,
+    Mesh = 1,
+    Gaussian = 2
+};
+
 struct Hit
 {
     float T = 0.0f;
-    std::uint32_t Valid = 0;
+    HitSource Source = HitSource::None;
 
     std::uint32_t InstanceId = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t PrimitiveId = std::numeric_limits<std::uint32_t>::max();

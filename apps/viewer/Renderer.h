@@ -1,11 +1,13 @@
 #pragma once
 #include "Mesh.h"
 #include "Swapchain.h"
+#include "simulation/LidarSimulator.h"
 #include "vulkan/GraphicsPipeline.h"
 #include "vulkan/Shader.h"
 
 #include <vulkan/vulkan_raii.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 
@@ -13,6 +15,17 @@ namespace raylidar::viewer
 {
 struct Camera;
 class Scene;
+
+using simulation::ScanMode;
+
+struct ScanFrame
+{
+    simulation::GpuScanView Scan{};
+    ScanMode Mode = ScanMode::Mesh;
+    std::uint32_t BeamCount = 0;
+    std::uint32_t AzimuthCount = 0;
+    simulation::Transform LocalFromSensor{};
+};
 
 class Renderer
 {
@@ -22,9 +35,25 @@ class Renderer
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
-    void DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene);
+    void RequestScan(ScanMode mode, const simulation::Transform &localFromSensor);
+    void ResetScans();
+
+    [[nodiscard]]
+    const std::optional<ScanFrame> &LatestScan() const noexcept
+    {
+        return m_latestScan;
+    }
+
+    [[nodiscard]]
+    bool DrawFrame(vk::Extent2D framebufferExtent, const Camera &camera, const Scene &scene);
 
   private:
+    struct ScanRequest
+    {
+        ScanMode Mode = ScanMode::Mesh;
+        simulation::Transform LocalFromSensor{};
+    };
+
     struct DepthAttachment
     {
         DepthAttachment(const vulkan::VulkanContext &context, vk::Extent2D extent, vk::Format format);
@@ -40,13 +69,18 @@ class Renderer
 
     void WaitForFrame();
     void RecreateSwapchain(vk::Extent2D framebufferExtent);
-    void RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene);
+    [[nodiscard]]
+    std::optional<ScanFrame> RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene);
     void Submit(const AcquireResult &image);
 
     const vulkan::VulkanContext &m_context;
     vulkan::Shader m_vertexShader;
     vulkan::Shader m_fragmentShader;
     Mesh m_lidarMarker;
+    simulation::LidarSensor m_scanSensor;
+    simulation::LidarSimulator m_simulator;
+    std::optional<ScanRequest> m_scanRequest;
+    std::optional<ScanFrame> m_latestScan;
     vk::Format m_depthFormat = vk::Format::eUndefined;
     vk::raii::CommandPool m_commandPool = nullptr;
     vk::raii::CommandBuffer m_commandBuffer = nullptr;

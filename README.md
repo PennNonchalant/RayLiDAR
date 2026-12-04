@@ -69,6 +69,28 @@ ctest --preset windows-debug
 
 The `raylidar` shared library and `raylidar_cli` targets produce `raylidar.dll` and `raylidar_cli.exe` together in `build/windows-debug/`. The CLI currently supports `--help` and `--version`; CTest runs the configured tests. Use `windows-release` for an optimized build. In Visual Studio, open the repository folder, select a preset and executable target, then build and run.
 
+### Viewer scans
+
+Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. Asset paths are relative to the JSON file.
+
+Use the arrow keys to move or turn the LiDAR and `R` to scan at its current pose. In a paired scene, `1`, `2`, and `3` select Mesh, Gaussian, and Hybrid. `T` toggles scans at 100 ms intervals when frames can be submitted. `F5` reloads the scene JSON. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
+
+### KITTI-360 evaluation
+
+From the build output, run `raylidar_kitti_eval` with your two bundle paths and an output directory.
+
+```powershell
+$meshBundle = 'path/to/mesh_bundle'
+$gaussianBundle = 'path/to/gaussian_bundle'
+./raylidar_kitti_eval --compare shaders/LidarTrace.spv shaders/GaussianTrace.spv $meshBundle $gaussianBundle 3.0 0.5 scans --ray-gen gpu --gaussian-chunk-size 15
+```
+
+Use `--ray-gen cpu` to generate sweep rays on the CPU. KITTI ground-truth rays are uploaded in both cases. The output directory receives per-ray `.rlf` frames for each mode.
+
+`--gaussian-chunk-size 15` covers up to 2¹⁵ original ray indices per Gaussian dispatch. Use `0` for the device limit. Hybrid traces Mesh first, then checks the same index windows for misses on the GPU within the same submission. Older CPU-routed results used separate submissions for chunks of compacted misses.
+
+The report separates CPU generation, upload, submit/wait, and readback from GPU ray generation, the two trace passes, and hit copy. GPU trace time is the sum of the active Mesh and Gaussian passes, including the Hybrid miss check in the Gaussian pass. Submit/wait already includes the GPU work, so use the end-to-end figure for wall latency. The public API retains `ScanTimings::Routing` with a value of zero.
+
 ## C++ Naming
 
 `.clang-tidy` enforces these conventions for project-owned C++ code;
