@@ -42,7 +42,11 @@ constexpr std::array kLidarMarkerColors{kLidarMarkerColor, kLidarMarkerColor, kL
 constexpr std::uint32_t kFrameStartTimestamp = 0;
 constexpr std::uint32_t kSortEndTimestamp = 1;
 constexpr std::uint32_t kFrameEndTimestamp = 2;
-constexpr std::uint32_t kTimestampCount = 3;
+constexpr std::uint32_t kScanStartTimestamp = 3;
+constexpr std::uint32_t kScanEndTimestamp = 4;
+constexpr std::uint32_t kFrameTimestampCount = 3;
+constexpr std::uint32_t kScanTimestampCount = 2;
+constexpr std::uint32_t kTimestampCount = kFrameTimestampCount + kScanTimestampCount;
 constexpr double kNanosecondsPerMillisecond = 1.0e6;
 constexpr vk::ImageSubresourceRange kDepthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
 constexpr auto kDepthStages =
@@ -304,12 +308,22 @@ void Renderer::WaitForFrame()
         }
         m_submissionPending = false;
 
-        const auto [result, ticks] =
-            m_timestamps.getResults<std::uint64_t>(0, kTimestampCount, kTimestampCount * sizeof(std::uint64_t),
-                                                   sizeof(std::uint64_t), vk::QueryResultFlagBits::e64);
-        const auto milliseconds = [&](std::uint32_t begin, std::uint32_t end) {
-            return static_cast<double>(ticks[end] - ticks[begin]) * m_timestampPeriod / kNanosecondsPerMillisecond;
+        const auto toMilliseconds = [this](std::uint64_t ticks) {
+            return static_cast<double>(ticks) * m_timestampPeriod / kNanosecondsPerMillisecond;
         };
+        const auto [frameResult, ticks] = m_timestamps.getResults<std::uint64_t>(
+            kFrameStartTimestamp, kFrameTimestampCount, kFrameTimestampCount * sizeof(std::uint64_t),
+            sizeof(std::uint64_t), vk::QueryResultFlagBits::e64);
+        const auto milliseconds = [&](std::uint32_t begin, std::uint32_t end) {
+            return toMilliseconds(ticks[end] - ticks[begin]);
+        };
+        if (m_scanTimedInFrame)
+        {
+            const auto [scanResult, scanTicks] = m_timestamps.getResults<std::uint64_t>(
+                kScanStartTimestamp, kScanTimestampCount, kScanTimestampCount * sizeof(std::uint64_t),
+                sizeof(std::uint64_t), vk::QueryResultFlagBits::e64);
+            m_frameTimings.ScanMilliseconds = toMilliseconds(scanTicks[1] - scanTicks[0]);
+        }
         if (m_splatsSortedInFrame)
         {
             m_frameTimings.SplatSortMilliseconds = milliseconds(kFrameStartTimestamp, kSortEndTimestamp);
@@ -329,19 +343,22 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     const auto height = static_cast<float>(extent.height);
     const auto viewProjection = camera.ViewProjectionMatrix(width / height);
 
+    m_commandBuffer.resetQueryPool(*m_timestamps, 0, kTimestampCount);
     std::optional<ScanFrame> scan;
+    m_scanTimedInFrame = m_scanRequest.has_value();
     if (m_scanRequest)
     {
         const auto &request = *m_scanRequest;
         const auto &geometry = scene.ScanGeometry();
+        m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kScanStartTimestamp);
         const auto result = m_simulator.RecordScan(m_commandBuffer, geometry, request.Mode, request.WorldFromSensor);
+        m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kScanEndTimestamp);
         scan.emplace(ScanFrame{result, request.Mode, m_beamCount, m_azimuthCount, request.WorldFromSensor});
         vulkan::RecordMemoryBarrier(
             m_commandBuffer, vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderStorageWrite,
             vk::PipelineStageFlagBits2::eVertexAttributeInput, vk::AccessFlagBits2::eVertexAttributeRead);
     }
 
-    m_commandBuffer.resetQueryPool(*m_timestamps, 0, kTimestampCount);
     m_commandBuffer.writeTimestamp2(vk::PipelineStageFlagBits2::eAllCommands, *m_timestamps, kFrameStartTimestamp);
     const auto &splats = scene.GaussianSplats();
     const bool drawSplats = layers.Splats && splats;

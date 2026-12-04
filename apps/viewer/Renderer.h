@@ -31,6 +31,7 @@ struct FrameTimings
     double SplatSortMilliseconds = 0.0;
     double DrawMilliseconds = 0.0;
     double FrameMilliseconds = 0.0;
+    double ScanMilliseconds = 0.0;
 };
 
 struct ScanFrame
@@ -121,6 +122,7 @@ class Renderer
     double m_timestampPeriod = 0.0;
     FrameTimings m_frameTimings;
     bool m_splatsSortedInFrame = false;
+    bool m_scanTimedInFrame = false;
     std::optional<Swapchain> m_swapchain;
     std::optional<DepthAttachment> m_depth;
     std::optional<vulkan::GraphicsPipeline> m_pipeline;
