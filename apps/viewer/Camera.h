@@ -11,6 +11,8 @@ struct Camera
     float Pitch = 0.0f;
     float NearPlane = 0.1f;
     float FarPlane = 1000.0f;
+    float FieldOfViewY = 0.785398163f;
+    float PrincipalOffsetY = 0.0f;
 
     [[nodiscard]]
     glm::vec3 Forward() const noexcept;

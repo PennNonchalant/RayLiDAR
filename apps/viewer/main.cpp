@@ -7,6 +7,8 @@
 #include <raylidar/Vulkan.h>
 
 #include <GLFW/glfw3.h>
+#include <glm/trigonometric.hpp>
+#include <glm/vec3.hpp>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -14,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +24,7 @@
 #include <filesystem>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -30,6 +34,20 @@ namespace raylidar::viewer
 {
 namespace
 {
+constexpr std::array kScanModeNames{"Mesh", "Gaussian", "Hybrid"};
+constexpr const char *kHelpText =
+    "Camera: hold the right mouse button to look around, W/A/S/D to move, Q/E to go down/up, Shift to go faster\n"
+    "LiDAR:  arrow keys to drive and turn, Page Up/Down to raise/lower, Shift to go faster; it rescans as it moves\n"
+    "Scan:   1 Mesh, 2 Gaussian, 3 Hybrid, R to scan now, T for timed scans\n"
+    "View:   M mesh, G Gaussian splats, I range image, C follow the LiDAR, V/Shift+V next/previous training view\n"
+    "Other:  Home to reset the LiDAR and camera, F5 to reload, P for timings, H for this help, Esc to quit";
+
+bool ShiftDown(GLFWwindow &window)
+{
+    return glfwGetKey(&window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+           glfwGetKey(&window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+}
+
 class GlfwSession
 {
   public:
@@ -74,30 +92,75 @@ std::filesystem::path ViewerShaderDirectory()
 #endif
 }
 
-void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
+bool UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
 {
     const auto turn = glfwGetKey(&window, GLFW_KEY_LEFT) - glfwGetKey(&window, GLFW_KEY_RIGHT);
     const auto travel = glfwGetKey(&window, GLFW_KEY_UP) - glfwGetKey(&window, GLFW_KEY_DOWN);
+    const auto lift = glfwGetKey(&window, GLFW_KEY_PAGE_UP) - glfwGetKey(&window, GLFW_KEY_PAGE_DOWN);
     constexpr double radiansPerSecond = std::numbers::pi / 2.0;
     if (turn != 0)
     {
         lidar.Turn(turn * radiansPerSecond * deltaSeconds);
     }
 
-    constexpr double metersPerSecond = 15.0;
-    lidar.MoveForward(travel * metersPerSecond * deltaSeconds);
+    constexpr double metersPerSecond = 5.0;
+    constexpr double fastMetersPerSecond = 15.0;
+    lidar.MoveForward(travel * (ShiftDown(window) ? fastMetersPerSecond : metersPerSecond) * deltaSeconds);
+
+    constexpr double liftMetersPerSecond = 2.0;
+    lidar.MoveUp(lift * liftMetersPerSecond * deltaSeconds);
+    return turn != 0 || travel != 0 || lift != 0;
+}
+
+void FollowLidar(const Pose &worldFromSensor, const std::array<double, 3> &origin, Camera &camera)
+{
+    constexpr double followDistance = 3.0;
+    constexpr float followPitchDegrees = -7.0f;
+    const double yaw = std::atan2(worldFromSensor[1][0], worldFromSensor[0][0]);
+    camera.Position = glm::vec3(worldFromSensor[0][3] - origin[0] - followDistance * std::cos(yaw),
+                                worldFromSensor[1][3] - origin[1] - followDistance * std::sin(yaw),
+                                worldFromSensor[2][3] - origin[2]);
+    camera.Yaw = static_cast<float>(yaw);
+    camera.Pitch = glm::radians(followPitchDegrees);
+}
+
+void UpdateTitle(GLFWwindow &window, const std::optional<ScanFrame> &scan, const FrameTimings &timings,
+                 double framesPerSecond, bool followLidar)
+{
+    std::array<char, 192> title{};
+    const char *follow = followLidar ? " | following the LiDAR" : "";
+    if (scan)
+    {
+        std::snprintf(title.data(), title.size(), "RayLiDAR Viewer | %s scan %.1f ms | %.0f fps%s | H for help",
+                      kScanModeNames[static_cast<std::size_t>(scan->Mode)], timings.ScanMilliseconds, framesPerSecond,
+                      follow);
+    }
+    else
+    {
+        std::snprintf(title.data(), title.size(), "RayLiDAR Viewer | %.0f fps%s | H for help", framesPerSecond, follow);
+    }
+    glfwSetWindowTitle(&window, title.data());
 }
 
 void RunViewer(const std::filesystem::path &sceneFile)
 {
     const GlfwSession glfw;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    constexpr double windowScreenFraction = 0.8;
+    int workX = 0;
+    int workY = 0;
+    int workWidth = 0;
+    int workHeight = 0;
+    glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &workX, &workY, &workWidth, &workHeight);
+    const int windowWidth = static_cast<int>(workWidth * windowScreenFraction);
+    const int windowHeight = static_cast<int>(workHeight * windowScreenFraction);
     const std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)> window(
-        glfwCreateWindow(960, 600, "RayLiDAR Viewer", nullptr, nullptr), glfwDestroyWindow);
+        glfwCreateWindow(windowWidth, windowHeight, "RayLiDAR Viewer", nullptr, nullptr), glfwDestroyWindow);
     if (!window)
     {
         throw std::runtime_error("Could not create the Viewer window.");
     }
+    glfwSetWindowPos(window.get(), workX + (workWidth - windowWidth) / 2, workY + (workHeight - windowHeight) / 2);
 
     std::uint32_t extensionCount = 0;
     const auto extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
@@ -137,9 +200,12 @@ void RunViewer(const std::filesystem::path &sceneFile)
     auto camera = scene->InitialCamera();
     CameraController cameraController;
     Renderer renderer(context, shaderDirectory, simulator, scanConfig.Sensor);
-    constexpr std::array scanModeNames{"Mesh", "Gaussian", "Hybrid"};
     constexpr double scanIntervalSeconds = 0.1;
-    auto scanMode = SceneMode::Mesh;
+    constexpr double titleIntervalSeconds = 0.5;
+    const auto defaultScanMode = [](const Scene &loadedScene) {
+        return loadedScene.ScanGeometry().Info().GaussianBlasCount != 0 ? SceneMode::Hybrid : SceneMode::Mesh;
+    };
+    auto scanMode = defaultScanMode(*scene);
     double previousTime = glfwGetTime();
     double nextScanTime = 0.0;
     bool timedScan = false;
@@ -148,8 +214,20 @@ void RunViewer(const std::filesystem::path &sceneFile)
     bool reloadKeyDown = false;
     bool meshKeyDown = false;
     bool splatKeyDown = false;
+    bool rangeImageKeyDown = false;
     bool timingKeyDown = false;
+    bool followKeyDown = false;
+    bool viewKeyDown = false;
+    bool resetKeyDown = false;
+    bool helpKeyDown = false;
+    std::optional<std::size_t> trainingView;
+    bool followLidar = false;
+    bool lidarMoved = false;
+    double titleTime = previousTime;
+    int titleFrames = 0;
     ViewLayers layers;
+    layers.Splats = scene->GaussianSplats().has_value();
+    renderer.RequestScan(scanMode, scene->WorldFromSensor());
     const auto keyPressed = [&window](int key, bool &wasDown) {
         const bool isDown = glfwGetKey(window.get(), key) == GLFW_PRESS;
         const bool pressed = isDown && !wasDown;
@@ -167,9 +245,7 @@ void RunViewer(const std::filesystem::path &sceneFile)
             return {};
         }
     };
-    std::puts("Press R to scan, T to toggle timed scans, and F5 to reload. "
-              "Press 1 for Mesh, 2 for Gaussian, or 3 for Hybrid when available. "
-              "Press M or G to show or hide the mesh or the Gaussian splats, and P to print frame timings.");
+    std::puts(kHelpText);
     std::fflush(stdout);
     while (!glfwWindowShouldClose(window.get()))
     {
@@ -196,10 +272,33 @@ void RunViewer(const std::filesystem::path &sceneFile)
                 renderer.ResetScans();
                 scene = std::move(nextScene);
                 camera = scene->InitialCamera();
-                scanMode = SceneMode::Mesh;
+                scanMode = defaultScanMode(*scene);
+                renderer.RequestScan(scanMode, scene->WorldFromSensor());
+                lidarMoved = false;
+                trainingView.reset();
                 std::puts("Scene reloaded.");
                 std::fflush(stdout);
             }
+        }
+
+        if (glfwGetKey(window.get(), GLFW_KEY_ESCAPE) == GLFW_PRESS)
+        {
+            glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+        }
+        if (keyPressed(GLFW_KEY_H, helpKeyDown))
+        {
+            std::puts(kHelpText);
+            std::fflush(stdout);
+        }
+        if (keyPressed(GLFW_KEY_HOME, resetKeyDown))
+        {
+            scene->ResetSensor();
+            camera = scene->InitialCamera();
+            followLidar = false;
+            layers.LidarMarker = true;
+            trainingView.reset();
+            renderer.RequestScan(scanMode, scene->WorldFromSensor());
+            lidarMoved = false;
         }
 
         if (keyPressed(GLFW_KEY_M, meshKeyDown))
@@ -210,6 +309,10 @@ void RunViewer(const std::filesystem::path &sceneFile)
         {
             layers.Splats = !layers.Splats;
         }
+        if (keyPressed(GLFW_KEY_I, rangeImageKeyDown))
+        {
+            layers.RangeImage = !layers.RangeImage;
+        }
         if (keyPressed(GLFW_KEY_P, timingKeyDown))
         {
             const auto &timings = renderer.LastFrameTimings();
@@ -219,7 +322,32 @@ void RunViewer(const std::filesystem::path &sceneFile)
             std::fflush(stdout);
         }
 
-        UpdateLidar(*window, deltaSeconds, scene->Sensor());
+        const auto &trainingViews = scene->TrainingViews();
+        if (keyPressed(GLFW_KEY_V, viewKeyDown) && !trainingViews.empty())
+        {
+            const auto count = trainingViews.size();
+            const bool backward = ShiftDown(*window);
+            trainingView =
+                trainingView ? (*trainingView + (backward ? count - 1 : 1)) % count : (backward ? count - 1 : 0);
+            const auto &view = trainingViews[*trainingView];
+            camera = view.View;
+            followLidar = false;
+            layers.LidarMarker = true;
+            std::printf("Training camera view of frame %u.\n", view.Frame);
+            std::fflush(stdout);
+        }
+        if (keyPressed(GLFW_KEY_C, followKeyDown))
+        {
+            followLidar = !followLidar;
+            layers.LidarMarker = !followLidar;
+        }
+
+        lidarMoved = UpdateLidar(*window, deltaSeconds, scene->Sensor()) || lidarMoved;
+        if (followLidar)
+        {
+            FollowLidar(scene->WorldFromSensor(), scene->ScanGeometry().Info().Origin, camera);
+        }
+        const auto previousScanMode = scanMode;
         const bool hasGaussians = scene->ScanGeometry().Info().GaussianBlasCount != 0;
         if (glfwGetKey(window.get(), GLFW_KEY_1) == GLFW_PRESS)
         {
@@ -240,23 +368,26 @@ void RunViewer(const std::filesystem::path &sceneFile)
             std::puts(timedScan ? "Timed scans enabled." : "Timed scans disabled.");
             std::fflush(stdout);
         }
-        const bool scanDue = timedScan && now >= nextScanTime;
-        if (keyPressed(GLFW_KEY_R, scanKeyDown) || scanDue)
+        const bool scanDue = (timedScan || lidarMoved) && now >= nextScanTime;
+        if (keyPressed(GLFW_KEY_R, scanKeyDown) || scanDue || scanMode != previousScanMode)
         {
             renderer.RequestScan(scanMode, scene->WorldFromSensor());
         }
         const bool scanned = renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
                                                 camera, *scene, layers);
-        if (scanned && scanDue)
-        {
-            nextScanTime = now + scanIntervalSeconds;
-        }
         if (scanned)
         {
-            const auto &scan = *renderer.LatestScan();
-            std::printf("%s scan submitted (%u x %u, %u rays).\n", scanModeNames[static_cast<std::size_t>(scan.Mode)],
-                        scan.BeamCount, scan.AzimuthCount, scan.Scan.RayCount);
-            std::fflush(stdout);
+            nextScanTime = now + scanIntervalSeconds;
+            lidarMoved = false;
+        }
+
+        ++titleFrames;
+        if (now - titleTime >= titleIntervalSeconds)
+        {
+            UpdateTitle(*window, renderer.LatestScan(), renderer.LastFrameTimings(), titleFrames / (now - titleTime),
+                        followLidar);
+            titleTime = now;
+            titleFrames = 0;
         }
         glfwPollEvents();
     }

@@ -11,6 +11,7 @@ class Lidar
     Lidar(const std::array<double, 3> &worldPosition, double yaw) noexcept;
 
     void MoveForward(double meters) noexcept;
+    void MoveUp(double meters) noexcept;
     void Turn(double radians) noexcept;
 
     [[nodiscard]]
