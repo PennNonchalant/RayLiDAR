@@ -20,4 +20,11 @@ struct MeshGeometryView
     std::span<const std::array<std::uint8_t, 3>> VertexColors;
     float Radius = 0.0f;
 };
+
+struct GaussianGeometryView
+{
+    vk::Buffer Splats{};
+    std::uint32_t SplatCount = 0;
+    std::span<const std::array<float, 3>> Colors;
+};
 } // namespace raylidar

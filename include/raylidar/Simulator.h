@@ -24,6 +24,7 @@ class VulkanContext;
 
 namespace raylidar
 {
+struct GaussianGeometryView;
 struct GpuScanView;
 struct MeshGeometryView;
 
@@ -67,6 +68,7 @@ struct SceneDescription
     bool PruneGaussians = true;
     std::optional<bool> GpuMorton;
     bool EnableMeshDrawing = false;
+    bool EnableGaussianDrawing = false;
     bool ComputeTriangleTrust = true;
 };
 
@@ -105,6 +107,9 @@ class ScanScene
 
     [[nodiscard]]
     RAYLIDAR_EXPORT MeshGeometryView MeshGeometry() const;
+
+    [[nodiscard]]
+    RAYLIDAR_EXPORT GaussianGeometryView GaussianGeometry() const;
 
   private:
     friend class Simulator;

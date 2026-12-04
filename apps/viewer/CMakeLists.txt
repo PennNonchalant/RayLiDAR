@@ -1,3 +1,4 @@
+find_package(Vulkan REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 
@@ -9,10 +10,14 @@ add_executable(raylidar_viewer
     Mesh.cpp
     Renderer.cpp
     Scene.cpp
+    Splats.cpp
     Swapchain.cpp
 )
 
-target_link_libraries(raylidar_viewer PRIVATE raylidar::raylidar raylidar_vulkan glfw glm::glm nlohmann_json::nlohmann_json)
+target_link_libraries(raylidar_viewer PRIVATE raylidar::raylidar raylidar_vulkan glfw glm::glm nlohmann_json::nlohmann_json
+    "$<LINK_ONLY:Vulkan::Vulkan>")
+target_include_directories(raylidar_viewer SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/vulkan_radix_sort")
+set_source_files_properties(Splats.cpp PROPERTIES COMPILE_DEFINITIONS VRDX_IMPLEMENTATION)
 target_compile_definitions(raylidar_viewer PRIVATE GLFW_INCLUDE_NONE)
 if(WIN32)
     target_compile_definitions(raylidar_viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

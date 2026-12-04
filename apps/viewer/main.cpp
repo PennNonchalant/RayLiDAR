@@ -146,6 +146,10 @@ void RunViewer(const std::filesystem::path &sceneFile)
     bool scanKeyDown = false;
     bool timerKeyDown = false;
     bool reloadKeyDown = false;
+    bool meshKeyDown = false;
+    bool splatKeyDown = false;
+    bool timingKeyDown = false;
+    ViewLayers layers;
     const auto keyPressed = [&window](int key, bool &wasDown) {
         const bool isDown = glfwGetKey(window.get(), key) == GLFW_PRESS;
         const bool pressed = isDown && !wasDown;
@@ -164,12 +168,14 @@ void RunViewer(const std::filesystem::path &sceneFile)
         }
     };
     std::puts("Press R to scan, T to toggle timed scans, and F5 to reload. "
-              "Press 1 for Mesh, 2 for Gaussian, or 3 for Hybrid when available.");
+              "Press 1 for Mesh, 2 for Gaussian, or 3 for Hybrid when available. "
+              "Press M or G to show or hide the mesh or the Gaussian splats, and P to print frame timings.");
     std::fflush(stdout);
     while (!glfwWindowShouldClose(window.get()))
     {
         const double now = glfwGetTime();
-        const double deltaSeconds = std::min(now - previousTime, 0.05);
+        const double frameSeconds = now - previousTime;
+        const double deltaSeconds = std::min(frameSeconds, 0.05);
         previousTime = now;
         cameraController.Update(*window, static_cast<float>(deltaSeconds), camera);
 
@@ -194,6 +200,23 @@ void RunViewer(const std::filesystem::path &sceneFile)
                 std::puts("Scene reloaded.");
                 std::fflush(stdout);
             }
+        }
+
+        if (keyPressed(GLFW_KEY_M, meshKeyDown))
+        {
+            layers.Mesh = !layers.Mesh;
+        }
+        if (keyPressed(GLFW_KEY_G, splatKeyDown))
+        {
+            layers.Splats = !layers.Splats;
+        }
+        if (keyPressed(GLFW_KEY_P, timingKeyDown))
+        {
+            const auto &timings = renderer.LastFrameTimings();
+            std::printf("Frame: CPU %.2f ms, GPU %.2f ms (draw %.2f ms, last splat cull and sort %.2f ms).\n",
+                        frameSeconds * 1000.0, timings.FrameMilliseconds, timings.DrawMilliseconds,
+                        timings.SplatSortMilliseconds);
+            std::fflush(stdout);
         }
 
         UpdateLidar(*window, deltaSeconds, scene->Sensor());
@@ -222,8 +245,8 @@ void RunViewer(const std::filesystem::path &sceneFile)
         {
             renderer.RequestScan(scanMode, scene->WorldFromSensor());
         }
-        const bool scanned =
-            renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, *scene);
+        const bool scanned = renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
+                                                camera, *scene, layers);
         if (scanned && scanDue)
         {
             nextScanTime = now + scanIntervalSeconds;

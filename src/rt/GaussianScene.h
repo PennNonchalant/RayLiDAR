@@ -60,6 +60,12 @@ class GaussianScene
     }
 
     [[nodiscard]]
+    std::uint32_t GaussianCount() const noexcept
+    {
+        return m_gaussianCount;
+    }
+
+    [[nodiscard]]
     std::size_t BlasCount() const noexcept
     {
         return m_blas.size();

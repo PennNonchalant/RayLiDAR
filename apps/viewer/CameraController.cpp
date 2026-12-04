@@ -3,6 +3,7 @@
 #include "Camera.h"
 
 #include <GLFW/glfw3.h>
+#include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
@@ -45,8 +46,14 @@ void CameraController::Update(GLFWwindow &window, float deltaSeconds, Camera &ca
 
     const auto forward = static_cast<float>(glfwGetKey(&window, GLFW_KEY_W) - glfwGetKey(&window, GLFW_KEY_S));
     const auto strafe = static_cast<float>(glfwGetKey(&window, GLFW_KEY_D) - glfwGetKey(&window, GLFW_KEY_A));
-    constexpr float metersPerSecond = 45.0f;
-    const float movementScale = metersPerSecond * deltaSeconds / std::max(1.0f, std::hypot(forward, strafe));
-    camera.Position += (forward * camera.Forward() + strafe * camera.Right()) * movementScale;
+    const auto lift = static_cast<float>(glfwGetKey(&window, GLFW_KEY_E) - glfwGetKey(&window, GLFW_KEY_Q));
+    const bool fast = glfwGetKey(&window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                      glfwGetKey(&window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+    constexpr glm::vec3 worldUp{0.0f, 0.0f, 1.0f};
+    constexpr float metersPerSecond = 15.0f;
+    constexpr float fastMetersPerSecond = 60.0f;
+    const auto direction = forward * camera.Forward() + strafe * camera.Right() + lift * worldUp;
+    const float speed = fast ? fastMetersPerSecond : metersPerSecond;
+    camera.Position += direction * (speed * deltaSeconds / std::max(1.0f, glm::length(direction)));
 }
 } // namespace raylidar::viewer

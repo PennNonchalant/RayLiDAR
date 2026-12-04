@@ -61,6 +61,12 @@ Lidar MakeInitialLidar(const nlohmann::json &description, const WorldPosition &o
     }
     return Lidar({origin[0], origin[1], origin[2] + 1.8}, 0.0);
 }
+
+double ReadLidarScale(const nlohmann::json &description)
+{
+    const auto config = description.find("lidar");
+    return config == description.end() ? 1.0 : config->value("scale", 1.0);
+}
 } // namespace
 
 Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, const std::filesystem::path &sceneFile,
@@ -87,6 +93,7 @@ Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, co
             scanDescription.GaussianPath = ResolveAssetPath(sceneFile, *asset);
             scanDescription.GaussianProxyShader = shaderDirectory / "GaussianProxy.spv";
             scanDescription.PruneGaussians = asset->value("prune", true);
+            scanDescription.EnableGaussianDrawing = context.SupportsGpuMorton();
         }
         auto scanGeometry = simulator.LoadScene(scanDescription);
         const auto mesh = scanGeometry.MeshGeometry();
@@ -94,7 +101,13 @@ Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, co
         const auto camera = MakeInitialCamera(description, origin, mesh.Radius);
         const auto lidar = MakeInitialLidar(description, origin);
         Mesh geometry(context, mesh);
-        return Scene(std::move(scanGeometry), std::move(geometry), camera, lidar);
+        std::optional<Splats> splats;
+        if (scanDescription.EnableGaussianDrawing)
+        {
+            splats.emplace(context, shaderDirectory / "viewer", scanGeometry.GaussianGeometry());
+        }
+        return Scene(std::move(scanGeometry), std::move(geometry), std::move(splats), camera, lidar,
+                     ReadLidarScale(description));
     }
     catch (const nlohmann::json::exception &error)
     {
@@ -102,8 +115,10 @@ Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, co
     }
 }
 
-Scene::Scene(ScanScene scanGeometry, Mesh mesh, const Camera &initialCamera, const Lidar &lidar)
-    : m_scanGeometry(std::move(scanGeometry)), m_mesh(std::move(mesh)), m_initialCamera(initialCamera), m_lidar(lidar)
+Scene::Scene(ScanScene scanGeometry, Mesh mesh, std::optional<Splats> splats, const Camera &initialCamera,
+             const Lidar &lidar, double lidarScale)
+    : m_scanGeometry(std::move(scanGeometry)), m_mesh(std::move(mesh)), m_splats(std::move(splats)),
+      m_initialCamera(initialCamera), m_lidar(lidar), m_lidarScale(lidarScale)
 {
 }
 
