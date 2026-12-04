@@ -14,7 +14,7 @@ namespace
 {
 using VertexColor = std::array<std::uint8_t, 4>;
 
-constexpr VertexColor kDefaultMeshColor{140, 140, 140, 255};
+constexpr VertexColor kDefaultMeshColor{90, 90, 90, 255};
 constexpr auto kVertexUsage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eVertexBuffer;
 constexpr auto kIndexUsage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eIndexBuffer;
 
