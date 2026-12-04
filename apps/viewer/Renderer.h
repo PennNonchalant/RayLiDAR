@@ -24,6 +24,7 @@ struct ViewLayers
     bool Mesh = true;
     bool Splats = false;
     bool RangeImage = true;
+    bool LidarMarker = true;
 };
 
 struct FrameTimings

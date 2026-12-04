@@ -9,16 +9,20 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace raylidar::viewer
 {
 namespace
 {
 using WorldPosition = std::array<double, 3>;
+using Matrix3 = std::array<std::array<double, 3>, 3>;
+using Matrix4 = std::array<std::array<double, 4>, 4>;
 
 std::filesystem::path ResolveAssetPath(const std::filesystem::path &sceneFile, const nlohmann::json &asset)
 {
@@ -50,6 +54,44 @@ Camera MakeInitialCamera(const nlohmann::json &description, const WorldPosition 
     camera.NearPlane = defaultDistance * 0.001f;
     camera.FarPlane = distance + 1.1f * radius;
     return camera;
+}
+
+std::vector<TrainingView> ReadTrainingViews(const std::filesystem::path &sceneFile, const nlohmann::json &description,
+                                            const WorldPosition &origin, const Camera &initialCamera)
+{
+    std::vector<TrainingView> views;
+    const auto config = description.find("camera");
+    if (config == description.end() || !config->contains("training_views"))
+    {
+        return views;
+    }
+
+    const auto path = ResolveAssetPath(sceneFile, config->at("training_views"));
+    std::ifstream file(path);
+    if (!file)
+    {
+        const auto source = path.u8string();
+        throw std::runtime_error("Could not open training views: " + std::string(source.begin(), source.end()));
+    }
+
+    const auto cameras = nlohmann::json::parse(file);
+    const auto &intrinsics = cameras.at("cameras").at("image_00");
+    const double halfHeight = 0.5 * intrinsics.at("height").get<double>();
+    const auto k = intrinsics.at("K").get<Matrix3>();
+    Camera view = initialCamera;
+    view.FieldOfViewY = static_cast<float>(2.0 * std::atan(halfHeight / k[1][1]));
+    view.PrincipalOffsetY = static_cast<float>((k[1][2] - halfHeight) / halfHeight);
+    for (const auto &frame : cameras.at("frames"))
+    {
+        const auto worldFromCamera = frame.at("T_W_image_00_rect").get<Matrix4>();
+        const glm::dvec3 forward{worldFromCamera[0][2], worldFromCamera[1][2], worldFromCamera[2][2]};
+        view.Position = glm::vec3(worldFromCamera[0][3] - origin[0], worldFromCamera[1][3] - origin[1],
+                                  worldFromCamera[2][3] - origin[2]);
+        view.Yaw = static_cast<float>(std::atan2(forward.y, forward.x));
+        view.Pitch = static_cast<float>(std::atan2(forward.z, std::hypot(forward.x, forward.y)));
+        views.push_back({frame.at("frame").get<std::uint32_t>(), view});
+    }
+    return views;
 }
 
 Lidar MakeInitialLidar(const nlohmann::json &description, const WorldPosition &origin)
@@ -106,8 +148,9 @@ Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, co
         {
             splats.emplace(context, shaderDirectory / "viewer", scanGeometry.GaussianGeometry());
         }
-        return Scene(std::move(scanGeometry), std::move(geometry), std::move(splats), camera, lidar,
-                     ReadLidarScale(description));
+        auto trainingViews = ReadTrainingViews(sceneFile, description, origin, camera);
+        return Scene(std::move(scanGeometry), std::move(geometry), std::move(splats), camera, std::move(trainingViews),
+                     lidar, ReadLidarScale(description));
     }
     catch (const nlohmann::json::exception &error)
     {
@@ -116,9 +159,10 @@ Scene Scene::Load(const vulkan::VulkanContext &context, Simulator &simulator, co
 }
 
 Scene::Scene(ScanScene scanGeometry, Mesh mesh, std::optional<Splats> splats, const Camera &initialCamera,
-             const Lidar &lidar, double lidarScale)
+             std::vector<TrainingView> trainingViews, const Lidar &lidar, double lidarScale)
     : m_scanGeometry(std::move(scanGeometry)), m_mesh(std::move(mesh)), m_splats(std::move(splats)),
-      m_initialCamera(initialCamera), m_lidar(lidar), m_lidarScale(lidarScale)
+      m_initialCamera(initialCamera), m_trainingViews(std::move(trainingViews)), m_initialLidar(lidar), m_lidar(lidar),
+      m_lidarScale(lidarScale)
 {
 }
 

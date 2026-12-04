@@ -72,9 +72,19 @@ The build outputs `raylidar.dll` and `raylidar_kitti_eval.exe` in `build/windows
 
 ### Viewer scans
 
-Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. An optional `lidar.scale` resizes the LiDAR marker (default 1). Asset paths are relative to the JSON file.
+Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. An optional `lidar.scale` resizes the LiDAR marker (default 1). An optional `camera.training_views.path` points to the training cameras JSON, and `V` then steps the camera through those training views with their field of view. Asset paths are relative to the JSON file.
 
-On startup and after each reload, the Viewer scans once, in Hybrid mode when the scene has Gaussians and in Mesh mode otherwise, and shows the Gaussian splats when they are available. Hold the right mouse button to look around, use `W`, `A`, `S`, and `D` to move the camera and `Q` and `E` to lower or raise it, and hold `Shift` to move faster. Use the arrow keys to move or turn the LiDAR and `Page Up` and `Page Down` to raise or lower it. While it moves, the LiDAR rescans every 100 ms, and `R` scans at its current pose. In a paired scene, `1`, `2`, and `3` select Mesh, Gaussian, and Hybrid and rescan right away. `C` makes the camera follow the LiDAR. The window title shows the latest scan's mode, ray count, and GPU time, along with the GPU render time and frame rate. `T` toggles scans at 100 ms intervals when frames can be submitted. `M`, `G`, and `I` show or hide the mesh, the Gaussian splats, and the range image, and `P` prints CPU and GPU frame timings. The range image along the bottom has one row per beam and one column per azimuth step, with forward at the center and left on the left. Its color shows range on a log scale from 1 m (red) to 40 m (blue), and misses are black. `F5` reloads the scene JSON. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
+On startup and after each reload, the Viewer scans once, in Hybrid mode when the scene has Gaussians and in Mesh mode otherwise, and shows the Gaussian splats when they are available. The LiDAR rescans every 100 ms while it moves and right away when the scan mode changes. The window title shows the latest scan's mode, GPU scan time, and frame rate.
+
+| Group | Keys |
+| --- | --- |
+| Camera | Hold the right mouse button to look around, `W` `A` `S` `D` to move, `Q` `E` to go down or up, `Shift` to go faster |
+| LiDAR | Arrow keys to drive and turn, `Page Up` `Page Down` to raise or lower, `Shift` to go faster |
+| Scan | `1` Mesh, `2` Gaussian, `3` Hybrid, `R` to scan now, `T` for scans every 100 ms |
+| View | `M` mesh, `G` Gaussian splats, `I` range image, `C` follow the LiDAR from its height, `V` and `Shift`+`V` for the next and previous training camera view |
+| Other | `Home` to reset the LiDAR and camera, `F5` to reload the scene JSON, `P` for frame timings, `H` for help, `Esc` to quit |
+
+The range image along the bottom has one row per beam and one column per azimuth step, with forward at the center and left on the left. Its color shows range on a log scale from 1 m (red) to 40 m (blue), and misses are black. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
 
 ### KITTI-360 evaluation
 

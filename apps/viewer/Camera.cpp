@@ -24,8 +24,9 @@ glm::mat4 Camera::ViewProjectionMatrix(float aspectRatio) const
 {
     const auto forward = Forward();
     const auto viewRotation = glm::lookAtRH(glm::vec3{0.0f}, forward, glm::cross(Right(), forward));
-    auto projection = glm::perspectiveRH_ZO(glm::radians(45.0f), aspectRatio, NearPlane, FarPlane);
+    auto projection = glm::perspectiveRH_ZO(FieldOfViewY, aspectRatio, NearPlane, FarPlane);
     projection[1][1] = -projection[1][1];
+    projection[2][1] = -PrincipalOffsetY;
     return glm::translate(projection * viewRotation, -Position);
 }
 } // namespace raylidar::viewer

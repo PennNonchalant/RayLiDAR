@@ -419,15 +419,18 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
         drawMesh(scene.Geometry(), viewProjection);
     }
 
-    const auto &pose = scene.WorldFromSensor();
-    const auto &origin = scene.ScanGeometry().Info().Origin;
-    const glm::dmat4 sensorModel{
-        {pose[0][0], pose[1][0], pose[2][0], 0.0},
-        {pose[0][1], pose[1][1], pose[2][1], 0.0},
-        {pose[0][2], pose[1][2], pose[2][2], 0.0},
-        {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
-    };
-    drawMesh(m_lidarMarker, viewProjection * glm::mat4(glm::scale(sensorModel, glm::dvec3(scene.LidarScale()))));
+    if (layers.LidarMarker)
+    {
+        const auto &pose = scene.WorldFromSensor();
+        const auto &origin = scene.ScanGeometry().Info().Origin;
+        const glm::dmat4 sensorModel{
+            {pose[0][0], pose[1][0], pose[2][0], 0.0},
+            {pose[0][1], pose[1][1], pose[2][1], 0.0},
+            {pose[0][2], pose[1][2], pose[2][2], 0.0},
+            {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
+        };
+        drawMesh(m_lidarMarker, viewProjection * glm::mat4(glm::scale(sensorModel, glm::dvec3(scene.LidarScale()))));
+    }
 
     if (drawSplats)
     {

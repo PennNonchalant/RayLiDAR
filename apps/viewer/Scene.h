@@ -6,11 +6,19 @@
 
 #include <raylidar/Simulator.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <vector>
 
 namespace raylidar::viewer
 {
+struct TrainingView
+{
+    std::uint32_t Frame = 0;
+    Camera View;
+};
+
 class Scene
 {
   public:
@@ -43,9 +51,20 @@ class Scene
     }
 
     [[nodiscard]]
+    const std::vector<TrainingView> &TrainingViews() const noexcept
+    {
+        return m_trainingViews;
+    }
+
+    [[nodiscard]]
     Lidar &Sensor() noexcept
     {
         return m_lidar;
+    }
+
+    void ResetSensor() noexcept
+    {
+        m_lidar = m_initialLidar;
     }
 
     [[nodiscard]]
@@ -62,12 +81,14 @@ class Scene
 
   private:
     Scene(ScanScene scanGeometry, Mesh mesh, std::optional<Splats> splats, const Camera &initialCamera,
-          const Lidar &lidar, double lidarScale);
+          std::vector<TrainingView> trainingViews, const Lidar &lidar, double lidarScale);
 
     ScanScene m_scanGeometry;
     Mesh m_mesh;
     std::optional<Splats> m_splats;
     Camera m_initialCamera;
+    std::vector<TrainingView> m_trainingViews;
+    Lidar m_initialLidar;
     Lidar m_lidar;
     double m_lidarScale = 1.0;
 };
