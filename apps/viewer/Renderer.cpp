@@ -69,7 +69,6 @@ struct RangeImagePushConstants
     glm::vec2 CellSize;
     std::uint32_t BeamCount;
     std::uint32_t AzimuthCount;
-    float RangeMax;
 };
 
 vk::Format SelectDepthFormat(const vulkan::VulkanContext &context)
@@ -465,7 +464,7 @@ void Renderer::RecordRangeImage(const ScanFrame &scan, float width, float height
         glm::vec2(panelWidth / static_cast<float>(scan.AzimuthCount),
                   panelHeight / static_cast<float>(scan.BeamCount)) *
             pixelsToClip,
-        scan.BeamCount, scan.AzimuthCount, m_rangeMax};
+        scan.BeamCount, scan.AzimuthCount};
     const vk::DeviceSize offset = 0;
     m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_rangeImagePipeline->Handle());
     m_commandBuffer.bindVertexBuffers(0, scan.Scan.Hits, offset);
