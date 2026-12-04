@@ -21,6 +21,11 @@ void Lidar::MoveForward(double meters) noexcept
     m_worldFromSensor[1][3] += meters * m_worldFromSensor[1][0];
 }
 
+void Lidar::MoveUp(double meters) noexcept
+{
+    m_worldFromSensor[2][3] += meters;
+}
+
 void Lidar::Turn(double radians) noexcept
 {
     const double yaw = std::atan2(m_worldFromSensor[1][0], m_worldFromSensor[0][0]) + radians;

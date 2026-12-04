@@ -78,6 +78,7 @@ void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
 {
     const auto turn = glfwGetKey(&window, GLFW_KEY_LEFT) - glfwGetKey(&window, GLFW_KEY_RIGHT);
     const auto travel = glfwGetKey(&window, GLFW_KEY_UP) - glfwGetKey(&window, GLFW_KEY_DOWN);
+    const auto lift = glfwGetKey(&window, GLFW_KEY_PAGE_UP) - glfwGetKey(&window, GLFW_KEY_PAGE_DOWN);
     constexpr double radiansPerSecond = std::numbers::pi / 2.0;
     if (turn != 0)
     {
@@ -86,6 +87,9 @@ void UpdateLidar(GLFWwindow &window, double deltaSeconds, Lidar &lidar)
 
     constexpr double metersPerSecond = 15.0;
     lidar.MoveForward(travel * metersPerSecond * deltaSeconds);
+
+    constexpr double liftMetersPerSecond = 2.0;
+    lidar.MoveUp(lift * liftMetersPerSecond * deltaSeconds);
 }
 
 void RunViewer(const std::filesystem::path &sceneFile)
