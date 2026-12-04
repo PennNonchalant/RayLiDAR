@@ -148,6 +148,7 @@ void RunViewer(const std::filesystem::path &sceneFile)
     bool reloadKeyDown = false;
     bool meshKeyDown = false;
     bool splatKeyDown = false;
+    bool rangeImageKeyDown = false;
     bool timingKeyDown = false;
     ViewLayers layers;
     const auto keyPressed = [&window](int key, bool &wasDown) {
@@ -169,7 +170,8 @@ void RunViewer(const std::filesystem::path &sceneFile)
     };
     std::puts("Press R to scan, T to toggle timed scans, and F5 to reload. "
               "Press 1 for Mesh, 2 for Gaussian, or 3 for Hybrid when available. "
-              "Press M or G to show or hide the mesh or the Gaussian splats, and P to print frame timings.");
+              "Press M, G, or I to show or hide the mesh, the Gaussian splats, or the range image, "
+              "and P to print frame timings.");
     std::fflush(stdout);
     while (!glfwWindowShouldClose(window.get()))
     {
@@ -209,6 +211,10 @@ void RunViewer(const std::filesystem::path &sceneFile)
         if (keyPressed(GLFW_KEY_G, splatKeyDown))
         {
             layers.Splats = !layers.Splats;
+        }
+        if (keyPressed(GLFW_KEY_I, rangeImageKeyDown))
+        {
+            layers.RangeImage = !layers.RangeImage;
         }
         if (keyPressed(GLFW_KEY_P, timingKeyDown))
         {

@@ -23,6 +23,7 @@ struct ViewLayers
 {
     bool Mesh = true;
     bool Splats = false;
+    bool RangeImage = true;
 };
 
 struct FrameTimings
@@ -93,6 +94,7 @@ class Renderer
     [[nodiscard]]
     std::optional<ScanFrame> RecordFrame(const AcquireResult &image, const Camera &camera, const Scene &scene,
                                          const ViewLayers &layers);
+    void RecordRangeImage(const ScanFrame &scan, float width, float height);
     void Submit(const AcquireResult &image);
 
     const vulkan::VulkanContext &m_context;
@@ -102,6 +104,7 @@ class Renderer
     vulkan::Shader m_pointFragmentShader;
     vulkan::Shader m_splatVertexShader;
     vulkan::Shader m_splatFragmentShader;
+    vulkan::Shader m_rangeImageVertexShader;
     Mesh m_lidarMarker;
     Simulator &m_simulator;
     std::uint32_t m_beamCount = 0;
@@ -123,6 +126,7 @@ class Renderer
     std::optional<vulkan::GraphicsPipeline> m_pipeline;
     std::optional<vulkan::GraphicsPipeline> m_pointPipeline;
     std::optional<vulkan::GraphicsPipeline> m_splatPipeline;
+    std::optional<vulkan::GraphicsPipeline> m_rangeImagePipeline;
     vk::Extent2D m_framebufferExtent{};
     bool m_submissionPending = false;
     bool m_recreateSwapchain = false;
