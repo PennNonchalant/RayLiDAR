@@ -1,6 +1,6 @@
 #include "CommandContext.h"
 
-#include "VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <cstdint>
 #include <exception>

@@ -2,7 +2,8 @@
 
 #include "vulkan/Shader.h"
 #include "vulkan/Synchronization.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <vk_radix_sort.h>
 

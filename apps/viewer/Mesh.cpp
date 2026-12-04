@@ -1,8 +1,9 @@
 #include "Mesh.h"
 
-#include "rt/ASBuilder.h"
 #include "vulkan/CommandContext.h"
 #include "vulkan/Synchronization.h"
+
+#include <raylidar/Vulkan.h>
 
 #include <cstddef>
 #include <vector>
@@ -65,13 +66,12 @@ Mesh::Mesh(const vulkan::VulkanContext &context, std::span<const std::array<floa
     upload.SubmitAndWait();
 }
 
-Mesh::Mesh(const vulkan::VulkanContext &context, const rt::TriangleGeometryView &geometry,
-           std::span<const std::array<std::uint8_t, 3>> vertexColors)
-    : m_positions(geometry.VertexBuffer.Handle()), m_indices(geometry.IndexBuffer.Handle()),
+Mesh::Mesh(const vulkan::VulkanContext &context, const MeshGeometryView &geometry)
+    : m_positions(geometry.Vertices), m_indices(geometry.Indices),
       m_colors(context, {geometry.VertexCount * sizeof(VertexColor), kVertexUsage}),
       m_vertexOffset(geometry.VertexOffset), m_indexOffset(geometry.IndexOffset), m_indexCount(geometry.IndexCount)
 {
-    const auto staging = MakeColorUpload(context, geometry.VertexCount, vertexColors);
+    const auto staging = MakeColorUpload(context, geometry.VertexCount, geometry.VertexColors);
     vulkan::CommandContext upload(context);
     const auto &commands = upload.Begin();
     commands.copyBuffer(staging.Handle(), m_colors.Handle(), vk::BufferCopy(0, 0, m_colors.Size()));

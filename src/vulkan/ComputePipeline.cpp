@@ -1,7 +1,8 @@
 #include "ComputePipeline.h"
 
 #include "Shader.h"
-#include "VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <stdexcept>
 #include <vector>

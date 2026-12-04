@@ -1,10 +1,13 @@
 #pragma once
 #include "Mesh.h"
 #include "Swapchain.h"
-#include "simulation/LidarSimulator.h"
 #include "vulkan/GraphicsPipeline.h"
 #include "vulkan/Shader.h"
 
+#include <raylidar/Simulator.h>
+#include <raylidar/VulkanScanTypes.h>
+
+#include <vk_mem_alloc.h>
 #include <vulkan/vulkan_raii.hpp>
 
 #include <cstdint>
@@ -16,26 +19,25 @@ namespace raylidar::viewer
 struct Camera;
 class Scene;
 
-using simulation::ScanMode;
-
 struct ScanFrame
 {
-    simulation::GpuScanView Scan{};
-    ScanMode Mode = ScanMode::Mesh;
+    GpuScanView Scan{};
+    SceneMode Mode = SceneMode::Mesh;
     std::uint32_t BeamCount = 0;
     std::uint32_t AzimuthCount = 0;
-    simulation::Transform LocalFromSensor{};
+    Pose WorldFromSensor{};
 };
 
 class Renderer
 {
   public:
-    Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory);
+    Renderer(const vulkan::VulkanContext &context, const std::filesystem::path &shaderDirectory, Simulator &simulator,
+             const SensorConfig &sensor);
     ~Renderer() noexcept;
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
-    void RequestScan(ScanMode mode, const simulation::Transform &localFromSensor);
+    void RequestScan(SceneMode mode, const Pose &worldFromSensor);
     void ResetScans();
 
     [[nodiscard]]
@@ -50,8 +52,8 @@ class Renderer
   private:
     struct ScanRequest
     {
-        ScanMode Mode = ScanMode::Mesh;
-        simulation::Transform LocalFromSensor{};
+        SceneMode Mode = SceneMode::Mesh;
+        Pose WorldFromSensor{};
     };
 
     struct DepthAttachment
@@ -77,8 +79,9 @@ class Renderer
     vulkan::Shader m_vertexShader;
     vulkan::Shader m_fragmentShader;
     Mesh m_lidarMarker;
-    simulation::LidarSensor m_scanSensor;
-    simulation::LidarSimulator m_simulator;
+    Simulator &m_simulator;
+    std::uint32_t m_beamCount = 0;
+    std::uint32_t m_azimuthCount = 0;
     std::optional<ScanRequest> m_scanRequest;
     std::optional<ScanFrame> m_latestScan;
     vk::Format m_depthFormat = vk::Format::eUndefined;

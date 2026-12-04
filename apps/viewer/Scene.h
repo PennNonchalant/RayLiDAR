@@ -2,9 +2,9 @@
 #include "Camera.h"
 #include "Lidar.h"
 #include "Mesh.h"
-#include "simulation/ScanScene.h"
 
-#include <array>
+#include <raylidar/Simulator.h>
+
 #include <filesystem>
 
 namespace raylidar::viewer
@@ -13,8 +13,8 @@ class Scene
 {
   public:
     [[nodiscard]]
-    static Scene Load(const vulkan::VulkanContext &context, const std::filesystem::path &sceneFile,
-                      const std::filesystem::path &shaderDirectory);
+    static Scene Load(const vulkan::VulkanContext &context, Simulator &simulator,
+                      const std::filesystem::path &sceneFile, const std::filesystem::path &shaderDirectory);
 
     [[nodiscard]]
     const Mesh &Geometry() const noexcept
@@ -23,7 +23,7 @@ class Scene
     }
 
     [[nodiscard]]
-    const simulation::ScanScene &ScanGeometry() const noexcept
+    const ScanScene &ScanGeometry() const noexcept
     {
         return m_scanGeometry;
     }
@@ -41,14 +41,15 @@ class Scene
     }
 
     [[nodiscard]]
-    simulation::Transform LocalFromSensor() const;
+    const Pose &WorldFromSensor() const noexcept
+    {
+        return m_lidar.WorldFromSensor();
+    }
 
   private:
-    Scene(const std::array<double, 3> &origin, simulation::ScanScene scanGeometry, Mesh mesh,
-          const Camera &initialCamera, const Lidar &lidar);
+    Scene(ScanScene scanGeometry, Mesh mesh, const Camera &initialCamera, const Lidar &lidar);
 
-    std::array<double, 3> m_origin{};
-    simulation::ScanScene m_scanGeometry;
+    ScanScene m_scanGeometry;
     Mesh m_mesh;
     Camera m_initialCamera;
     Lidar m_lidar;

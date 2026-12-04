@@ -45,7 +45,7 @@ struct LidarFrame
 
 [[nodiscard]]
 LidarFrame MakeLidarFrame(const LidarSensor &sensor, const VelodynePose &pose, std::span<const rt::Hit> hits,
-                          std::span<const std::uint8_t> untrustedTriangles = {});
+                          std::span<const std::uint8_t> untrustedTriangles);
 
 // Binary .rlf file, read by python/raylidar_frame.py. Little-endian:
 //   header (128 bytes): magic "RLFR" | version u32 = 1 | frame u32 | beam_count u32 | azimuth_count u32 |

@@ -1,9 +1,11 @@
 #include "LidarScanReadback.h"
 
 #include "vulkan/Synchronization.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <chrono>
+#include <utility>
 
 namespace raylidar::simulation
 {
@@ -41,23 +43,9 @@ template <typename GetRay> void BuildPoints(ScanResult &result, const GetRay &ge
 }
 } // namespace
 
-ScanTimings &ScanTimings::operator+=(const ScanTimings &other)
-{
-    Upload += other.Upload;
-    RayGen += other.RayGen;
-    Trace += other.Trace;
-    MeshTrace += other.MeshTrace;
-    GaussianTrace += other.GaussianTrace;
-    CopyHits += other.CopyHits;
-    SubmitWait += other.SubmitWait;
-    Readback += other.Readback;
-    Total += other.Total;
-    return *this;
-}
-
 LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, LidarSimulator &simulator,
                                      const LidarSensor &sensor)
-    : m_simulator(simulator), m_sensor(sensor),
+    : m_context(context), m_simulator(simulator), m_sensor(sensor),
       m_timestampPeriod(context.PhysicalDeviceProperties().limits.timestampPeriod),
       m_rayBuffer(context, {simulator.RayCapacity() * sizeof(rt::Ray), vk::BufferUsageFlagBits::eStorageBuffer,
                             vulkan::BufferMemoryUsage::Upload}),
@@ -68,7 +56,7 @@ LidarScanReadback::LidarScanReadback(const vulkan::VulkanContext &context, Lidar
 {
 }
 
-template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(ScanMode mode, const RecordScan &recordScan)
+template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(SceneMode mode, const RecordScan &recordScan)
 {
     const auto submitStart = Clock::now();
     const auto &commands = m_commands.Begin();
@@ -92,7 +80,7 @@ template <typename RecordScan> ScanResult LidarScanReadback::ScanRays(ScanMode m
     return result;
 }
 
-ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mode) const
+ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, SceneMode mode) const
 {
     ScanResult result;
     const auto [queryResult, timestamps] = m_timestampPool.getResults<std::uint64_t>(
@@ -106,11 +94,11 @@ ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mo
             return static_cast<double>(ticks) * m_timestampPeriod / 1.0e6;
         };
         result.Timings.RayGen = elapsed(ScanTimestamp::RayGenBegin, ScanTimestamp::RayGenEnd);
-        if (mode != ScanMode::Gaussian)
+        if (mode != SceneMode::Gaussian)
         {
             result.Timings.MeshTrace = elapsed(ScanTimestamp::RayGenEnd, ScanTimestamp::MeshTraceEnd);
         }
-        if (mode != ScanMode::Mesh)
+        if (mode != SceneMode::Mesh)
         {
             result.Timings.GaussianTrace = elapsed(ScanTimestamp::MeshTraceEnd, ScanTimestamp::GaussianTraceEnd);
         }
@@ -125,7 +113,7 @@ ScanResult LidarScanReadback::ReadScanResult(std::uint32_t rayCount, ScanMode mo
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::span<const rt::Ray> rays)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, SceneMode mode, std::span<const rt::Ray> rays)
 {
     if (rays.empty())
     {
@@ -133,13 +121,23 @@ ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::s
     }
 
     const auto scanStart = Clock::now();
+    const auto rayCount = static_cast<std::uint32_t>(rays.size());
+    if (rayCount > m_simulator.RayCapacity())
+    {
+        vulkan::Buffer upload(m_context, {rayCount * sizeof(rt::Ray), vk::BufferUsageFlagBits::eStorageBuffer,
+                                          vulkan::BufferMemoryUsage::Upload});
+        vulkan::Buffer readback(m_context, {rayCount * sizeof(rt::Hit), vk::BufferUsageFlagBits::eTransferDst,
+                                            vulkan::BufferMemoryUsage::Readback});
+        m_simulator.ResizeHitBuffer(m_context, rayCount);
+        m_rayBuffer = std::move(upload);
+        m_readbackBuffer = std::move(readback);
+    }
     const auto uploadStart = Clock::now();
     m_rayBuffer.Write(std::as_bytes(rays));
     const double upload = MillisecondsSince(uploadStart);
 
     auto result = ScanRays(mode, [&](const vk::raii::CommandBuffer &commands, vk::QueryPool timestamps) {
-        return m_simulator.RecordScan(commands, scene, mode, m_rayBuffer, static_cast<std::uint32_t>(rays.size()),
-                                      timestamps);
+        return m_simulator.RecordScan(commands, scene, mode, m_rayBuffer, rayCount, timestamps);
     });
     result.Timings.Upload = upload;
     result.Timings.RayGen = 0.0;
@@ -148,7 +146,7 @@ ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, std::s
     return result;
 }
 
-ScanResult LidarScanReadback::Scan(const ScanScene &scene, ScanMode mode, const Transform &localFromSensor)
+ScanResult LidarScanReadback::Scan(const ScanScene &scene, SceneMode mode, const Transform &localFromSensor)
 {
     const auto scanStart = Clock::now();
 

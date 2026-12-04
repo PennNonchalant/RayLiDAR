@@ -1,11 +1,8 @@
 #include "Report.h"
 
-#include "simulation/LidarFrame.h"
 #include "simulation/PlyIO.h"
-#include "simulation/SceneCoordinates.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <iomanip>
@@ -22,21 +19,19 @@ namespace sim = raylidar::simulation;
 constexpr float kEvaluationRangeMin = 1.5f;
 constexpr float kFarRange = 30.0f;
 
-using Clock = std::chrono::steady_clock;
-
-void PrintTimings(const sim::ScanTimings &timings, double generate, std::size_t rayCount)
+void PrintTimings(const ScanTimings &timings, std::size_t rayCount, double frames = 1.0)
 {
-    const double total = generate + timings.Total;
+    const double total = timings.Total / frames;
 
-    std::cout << "  Ray generation (CPU):   " << generate << " ms\n"
-              << "  Upload rays (CPU):       " << timings.Upload << " ms\n"
-              << "  Submit + wait (CPU):    " << timings.SubmitWait << " ms\n"
-              << "    Ray generation (GPU): " << timings.RayGen << " ms\n"
-              << "    Trace (GPU):          " << timings.Trace << " ms\n"
-              << "      Mesh pass (GPU):    " << timings.MeshTrace << " ms\n"
-              << "      Gaussian pass (GPU): " << timings.GaussianTrace << " ms\n"
-              << "    Copy hits (GPU):      " << timings.CopyHits << " ms\n"
-              << "  Readback + points (CPU):" << timings.Readback << " ms\n"
+    std::cout << "  Ray generation (CPU):   " << timings.Generate / frames << " ms\n"
+              << "  Upload rays (CPU):       " << timings.Upload / frames << " ms\n"
+              << "  Submit + wait (CPU):    " << timings.SubmitWait / frames << " ms\n"
+              << "    Ray generation (GPU): " << timings.RayGen / frames << " ms\n"
+              << "    Trace (GPU):          " << timings.Trace / frames << " ms\n"
+              << "      Mesh pass (GPU):    " << timings.MeshTrace / frames << " ms\n"
+              << "      Gaussian pass (GPU): " << timings.GaussianTrace / frames << " ms\n"
+              << "    Copy hits (GPU):      " << timings.CopyHits / frames << " ms\n"
+              << "  Readback + points (CPU):" << timings.Readback / frames << " ms\n"
               << "  End-to-end:             " << total << " ms (" << 1000.0 / total << " scans/s, "
               << static_cast<double>(rayCount) / (total * 1.0e3) << " Mrays/s)\n";
 }
@@ -108,7 +103,7 @@ struct GtMetrics
 };
 
 template <typename Filter>
-GtMetrics Summarize(const sim::GtRays &gt, std::span<const rt::Hit> hits, const Filter &filter)
+GtMetrics Summarize(const sim::GtRays &gt, std::span<const TraceHit> hits, const Filter &filter)
 {
     GtMetrics metrics;
     for (std::size_t index = 0; index < gt.Rays.size(); ++index)
@@ -119,7 +114,7 @@ GtMetrics Summarize(const sim::GtRays &gt, std::span<const rt::Hit> hits, const 
         }
 
         ++metrics.Considered;
-        if (hits[index].Source == rt::HitSource::None)
+        if (hits[index].Source == TraceHitSource::None)
         {
             continue;
         }
@@ -132,7 +127,7 @@ GtMetrics Summarize(const sim::GtRays &gt, std::span<const rt::Hit> hits, const 
     return metrics;
 }
 
-void PrintSummaryRow(std::string_view name, const sim::GtRays &gt, const sim::ScanResult &result)
+void PrintSummaryRow(std::string_view name, const sim::GtRays &gt, const ScanResult &result)
 {
     const auto all = Summarize(gt, result.Hits, [](std::size_t) { return true; });
     const auto far = Summarize(gt, result.Hits, [&gt](std::size_t index) { return gt.RangeGt[index] >= kFarRange; });
@@ -146,7 +141,7 @@ void PrintSummaryRow(std::string_view name, const sim::GtRays &gt, const sim::Sc
 
 } // namespace
 
-void EvaluateGtRays(const sim::GtRays &gt, const sim::ScanResult &result, std::string_view sceneName,
+void EvaluateGtRays(const sim::GtRays &gt, const ScanResult &result, std::string_view sceneName,
                     const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory)
 {
     const auto metrics = Summarize(gt, result.Hits, [](std::size_t) { return true; });
@@ -166,7 +161,7 @@ void EvaluateGtRays(const sim::GtRays &gt, const sim::ScanResult &result, std::s
               << "|error| <= 0.5 m:   " << metrics.Within(0.5f) << " %\n"
               << "Per-stage cost (rays loaded from disk, no generation):\n";
 
-    PrintTimings(result.Timings, 0.0, gt.Rays.size());
+    PrintTimings(result.Timings, gt.Rays.size());
 
     if (outputDirectory.empty())
     {
@@ -188,7 +183,7 @@ void EvaluateGtRays(const sim::GtRays &gt, const sim::ScanResult &result, std::s
             ray.Origin[2] + gt.RangeGt[index] * ray.Direction[2],
         });
 
-        if (hit.Source != rt::HitSource::None)
+        if (hit.Source != TraceHitSource::None)
         {
             simulated.push_back({
                 ray.Origin[0] + hit.T * ray.Direction[0],
@@ -203,17 +198,18 @@ void EvaluateGtRays(const sim::GtRays &gt, const sim::ScanResult &result, std::s
     sim::PlyIO::WritePointCloud(outputDirectory / ("gt_" + frameName + "_simulated.ply"), ToWorld(simulated, origin));
 }
 
-void PrintHybridRouting(const sim::GtRays &gt, const sim::ScanResult &hybridResult)
+void PrintHybridRouting(const sim::GtRays &gt, const ScanResult &hybridResult)
 {
     const auto total = static_cast<double>(gt.Rays.size());
     const auto &hits = hybridResult.Hits;
-    const auto meshHits = static_cast<double>(std::ranges::count(hits, rt::HitSource::Mesh, &rt::Hit::Source));
-    const auto gaussianHits = static_cast<double>(std::ranges::count(hits, rt::HitSource::Gaussian, &rt::Hit::Source));
-    const auto isSource = [&hits](rt::HitSource source) {
+    const auto meshHits = static_cast<double>(std::ranges::count(hits, TraceHitSource::Mesh, &TraceHit::Source));
+    const auto gaussianHits =
+        static_cast<double>(std::ranges::count(hits, TraceHitSource::Gaussian, &TraceHit::Source));
+    const auto isSource = [&hits](TraceHitSource source) {
         return [&hits, source](std::size_t index) { return hits[index].Source == source; };
     };
-    const auto fromMesh = Summarize(gt, hits, isSource(rt::HitSource::Mesh));
-    const auto fromGaussian = Summarize(gt, hits, isSource(rt::HitSource::Gaussian));
+    const auto fromMesh = Summarize(gt, hits, isSource(TraceHitSource::Mesh));
+    const auto fromGaussian = Summarize(gt, hits, isSource(TraceHitSource::Gaussian));
 
     std::cout << "\nHybrid routing on GPU (mesh misses go to the 2D Gaussians):\n"
               << "  Rays sent to Gaussian:  " << 100.0 * (total - meshHits) / total << " %\n"
@@ -225,8 +221,8 @@ void PrintHybridRouting(const sim::GtRays &gt, const sim::ScanResult &hybridResu
               << hybridResult.Timings.GaussianTrace << " ms (includes miss check)\n";
 }
 
-void PrintComparison(const sim::GtRays &gt, const sim::ScanResult &meshResult, const sim::ScanResult &gaussianResult,
-                     const sim::ScanResult &hybridResult, std::span<const std::uint8_t> untrustedTriangles)
+void PrintComparison(const sim::GtRays &gt, const ScanResult &meshResult, const ScanResult &gaussianResult,
+                     const ScanResult &hybridResult, std::span<const std::uint8_t> untrustedTriangles)
 {
     std::cout << "\n=== GT camera rays: mesh vs 2D Gaussian vs hybrid (far = GT range >= 30 m) ===\n"
               << std::left << std::setw(10) << "Mode" << std::right << std::setw(8) << "hit%" << std::setw(9) << "mean"
@@ -242,7 +238,7 @@ void PrintComparison(const sim::GtRays &gt, const sim::ScanResult &meshResult, c
     const auto onTriangles = [&meshResult, &untrustedTriangles](bool untrusted) {
         return [&meshResult, &untrustedTriangles, untrusted](std::size_t index) {
             const auto &hit = meshResult.Hits[index];
-            return hit.Source == rt::HitSource::Mesh && hit.PrimitiveId < untrustedTriangles.size() &&
+            return hit.Source == TraceHitSource::Mesh && hit.PrimitiveId < untrustedTriangles.size() &&
                    (untrustedTriangles[hit.PrimitiveId] != 0) == untrusted;
         };
     };
@@ -275,45 +271,36 @@ void PrintComparison(const sim::GtRays &gt, const sim::ScanResult &meshResult, c
               << untrustedEarly << " %\n";
 }
 
-void RunVelodyneScans(const sim::LidarSensor &sensor, std::span<const sim::VelodynePose> poses,
-                      const std::array<double, 3> &origin, const std::filesystem::path &outputDirectory,
-                      std::string_view outputPrefix, std::span<const std::uint8_t> untrustedTriangles, bool gpuRayGen,
-                      const TraceFrame &trace)
+void RunVelodyneScans(Simulator &simulator, const ScanScene &scene, SceneMode mode,
+                      std::span<const sim::VelodynePose> poses, const std::filesystem::path &outputDirectory,
+                      std::string_view outputPrefix)
 {
-    sim::ScanTimings sum;
-    double generateSum = 0.0;
+    ScanTimings sum;
     double bestTrace = 1.0e30;
     std::vector<float> traceTimes;
     traceTimes.reserve(poses.size());
     std::size_t totalHits = 0;
-    std::size_t measuredFrames = 0;
+    std::size_t routedRays = 0;
 
     for (std::size_t index = 0; index < poses.size(); ++index)
     {
-        const auto pose = sim::ToLocalTransform(poses[index].WorldFromVelodyne, origin);
-        double generate = 0.0;
-
-        const auto result = [&] {
-            if (gpuRayGen)
-            {
-                return trace(pose, {});
-            }
-
-            const auto generateStart = Clock::now();
-            const auto rays = sensor.GenerateRays(pose);
-            generate = std::chrono::duration<double, std::milli>(Clock::now() - generateStart).count();
-            return trace(pose, rays);
-        }();
+        const auto &pose = poses[index];
+        const auto result = simulator.Scan(scene, mode, pose.WorldFromVelodyne);
         totalHits += result.Points.size();
+        if (mode == SceneMode::Hybrid)
+        {
+            const auto meshHits = std::ranges::count(result.Hits, TraceHitSource::Mesh, &TraceHit::Source);
+            routedRays += result.Hits.size() - static_cast<std::size_t>(meshHits);
+        }
 
         if (!outputDirectory.empty())
         {
-            const auto name = std::string(outputPrefix) + std::to_string(poses[index].Frame);
-            sim::WriteLidarFrame(outputDirectory / (name + ".rlf"),
-                                 sim::MakeLidarFrame(sensor, poses[index], result.Hits, untrustedTriangles));
+            const auto name = std::string(outputPrefix) + std::to_string(pose.Frame);
+            simulator.WriteFrame(outputDirectory / (name + ".rlf"), scene, result, pose.Frame);
             if (index == 0)
             {
-                sim::PlyIO::WritePointCloud(outputDirectory / (name + ".ply"), ToWorld(result.Points, origin));
+                sim::PlyIO::WritePointCloud(outputDirectory / (name + ".ply"),
+                                            ToWorld(result.Points, scene.Info().Origin));
             }
         }
 
@@ -322,37 +309,38 @@ void RunVelodyneScans(const sim::LidarSensor &sensor, std::span<const sim::Velod
             continue;
         }
 
-        ++measuredFrames;
-        generateSum += generate;
-        sum += result.Timings;
-        bestTrace = std::min(bestTrace, result.Timings.Trace);
-        traceTimes.push_back(static_cast<float>(result.Timings.Trace));
+        const auto &timings = result.Timings;
+        sum.Generate += timings.Generate;
+        sum.Upload += timings.Upload;
+        sum.RayGen += timings.RayGen;
+        sum.Trace += timings.Trace;
+        sum.MeshTrace += timings.MeshTrace;
+        sum.GaussianTrace += timings.GaussianTrace;
+        sum.CopyHits += timings.CopyHits;
+        sum.SubmitWait += timings.SubmitWait;
+        sum.Readback += timings.Readback;
+        sum.Total += timings.Total;
+        bestTrace = std::min(bestTrace, timings.Trace);
+        traceTimes.push_back(static_cast<float>(timings.Trace));
     }
 
-    const double frames = static_cast<double>(measuredFrames);
-
-    sim::ScanTimings average;
-    average.Upload = sum.Upload / frames;
-    average.RayGen = sum.RayGen / frames;
-    average.Trace = sum.Trace / frames;
-    average.MeshTrace = sum.MeshTrace / frames;
-    average.GaussianTrace = sum.GaussianTrace / frames;
-    average.CopyHits = sum.CopyHits / frames;
-    average.SubmitWait = sum.SubmitWait / frames;
-    average.Readback = sum.Readback / frames;
-    average.Total = sum.Total / frames;
-
+    const auto rayCount = simulator.RayCount();
     std::cout << "\n=== HDL-64E scans from T_W_V ===\n"
-              << "Frames:             " << poses.size() << " x " << sensor.RayCount() << " rays\n"
+              << "Frames:             " << poses.size() << " x " << rayCount << " rays\n"
               << "Average hits:       " << static_cast<double>(totalHits) / static_cast<double>(poses.size())
               << " points/frame\n"
               << "Best trace time:    " << bestTrace << " ms/frame\n"
               << "Median trace time:  " << Percentile(traceTimes, 0.5) << " ms/frame\n"
               << "P95 trace time:     " << Percentile(traceTimes, 0.95) << " ms/frame\n"
-              << "Average per frame (" << measuredFrames << " frames"
+              << "Average per frame (" << traceTimes.size() << " frames"
               << (poses.size() > 1 ? ", first frame excluded" : "") << "):\n";
-
-    PrintTimings(average, generateSum / frames, sensor.RayCount());
+    PrintTimings(sum, rayCount, static_cast<double>(traceTimes.size()));
+    if (mode == SceneMode::Hybrid)
+    {
+        const auto totalRays = static_cast<double>(poses.size()) * rayCount;
+        std::cout << "Hybrid HDL-64E: " << 100.0 * static_cast<double>(routedRays) / totalRays
+                  << " % of rays sent to Gaussian\n";
+    }
 }
 
 } // namespace raylidar::kitti

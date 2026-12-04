@@ -1,4 +1,7 @@
 #pragma once
+
+#include <raylidar/export.h>
+
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan_raii.hpp>
 
@@ -37,9 +40,9 @@ struct ContextDescription
 class VulkanContext
 {
   public:
-    explicit VulkanContext(const ContextDescription &description = {});
+    RAYLIDAR_EXPORT explicit VulkanContext(const ContextDescription &description = {});
 
-    ~VulkanContext() = default;
+    RAYLIDAR_EXPORT ~VulkanContext();
 
     VulkanContext(const VulkanContext &) = delete;
     VulkanContext &operator=(const VulkanContext &) = delete;
@@ -100,8 +103,6 @@ class VulkanContext
     {
         return m_accelerationStructureProperties;
     }
-
-    void WaitIdle() const;
 
   private:
     void Initialize(const ContextDescription &description);

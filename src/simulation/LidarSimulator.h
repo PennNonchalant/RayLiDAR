@@ -1,5 +1,8 @@
 #pragma once
 
+#include <raylidar/ScanTypes.h>
+#include <raylidar/VulkanScanTypes.h>
+
 #include "GpuRayGenerator.h"
 #include "LidarSensor.h"
 #include "rt/RayQueryTracer.h"
@@ -15,13 +18,6 @@
 namespace raylidar::simulation
 {
 class ScanScene;
-
-enum class ScanMode : std::uint8_t
-{
-    Mesh,
-    Gaussian,
-    Hybrid
-};
 
 enum class ScanTimestamp : std::uint32_t
 {
@@ -42,13 +38,6 @@ struct LidarScanDescription
     std::uint32_t MaxRayCount = 0;
     std::size_t GaussianRaysPerDispatch = 0;
     float AlphaThreshold = 0.0f;
-};
-
-struct GpuScanView
-{
-    vk::Buffer Rays{};
-    vk::Buffer Hits{};
-    std::uint32_t RayCount = 0;
 };
 
 class LidarSimulator
@@ -72,15 +61,19 @@ class LidarSimulator
     }
 
     [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                            const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps = {});
 
     [[nodiscard]]
-    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+    GpuScanView RecordScan(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                            const Transform &localFromSensor, vk::QueryPool timestamps = {});
 
   private:
-    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, ScanMode mode,
+    friend class LidarScanReadback;
+
+    void ResizeHitBuffer(const vulkan::VulkanContext &context, std::uint32_t rayCount);
+
+    GpuScanView RecordTrace(const vk::raii::CommandBuffer &commands, const ScanScene &scene, SceneMode mode,
                             const vulkan::Buffer &rays, std::uint32_t rayCount, vk::QueryPool timestamps);
 
     const LidarSensor &m_sensor;

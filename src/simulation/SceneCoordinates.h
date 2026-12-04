@@ -12,6 +12,9 @@ namespace raylidar::simulation
 std::array<double, 3> BoundingBoxCenter(std::span<const std::array<double, 3>> positions);
 
 [[nodiscard]]
+std::array<double, 3> BoundingBoxCenter(std::span<const rt::Gaussian> gaussians);
+
+[[nodiscard]]
 std::vector<std::array<float, 3>> ToLocalFloat(std::span<const std::array<double, 3>> positions,
                                                const std::array<double, 3> &origin);
 

@@ -68,5 +68,5 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Run CPU tests
+      - name: Run CPU regression
         run: ctest --preset windows-debug -LE gpu --output-on-failure --no-tests=error

@@ -12,7 +12,7 @@ add_executable(raylidar_viewer
     Swapchain.cpp
 )
 
-target_link_libraries(raylidar_viewer PRIVATE raylidar_simulation glfw glm::glm nlohmann_json::nlohmann_json)
+target_link_libraries(raylidar_viewer PRIVATE raylidar::raylidar raylidar_vulkan glfw glm::glm nlohmann_json::nlohmann_json)
 target_compile_definitions(raylidar_viewer PRIVATE GLFW_INCLUDE_NONE)
 if(WIN32)
     target_compile_definitions(raylidar_viewer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

@@ -1,4 +1,4 @@
-#include "VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <algorithm>
 #include <array>
@@ -66,10 +66,7 @@ VulkanContext::VulkanContext(const ContextDescription &description)
     Initialize(description);
 }
 
-void VulkanContext::WaitIdle() const
-{
-    m_device.waitIdle();
-}
+VulkanContext::~VulkanContext() = default;
 
 void VulkanContext::Initialize(const ContextDescription &description)
 {

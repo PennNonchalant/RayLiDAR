@@ -2,7 +2,9 @@
 #include "CameraController.h"
 #include "Renderer.h"
 #include "Scene.h"
-#include "vulkan/VulkanContext.h"
+
+#include <raylidar/Simulator.h>
+#include <raylidar/Vulkan.h>
 
 #include <GLFW/glfw3.h>
 
@@ -121,13 +123,23 @@ void RunViewer(const std::filesystem::path &sceneFile)
 
     const vulkan::VulkanContext context(description);
     const auto shaderDirectory = ViewerShaderDirectory();
-    auto scene = std::make_unique<Scene>(Scene::Load(context, sceneFile, shaderDirectory));
+    const ScanConfig scanConfig{
+        .MeshShader = shaderDirectory / "LidarTrace.spv",
+        .GaussianShader = shaderDirectory / "GaussianTrace.spv",
+        .RayGenShader = shaderDirectory / "LidarRayGen.spv",
+    };
+    Simulator simulator(context, scanConfig);
+    if (!simulator.UsesGpuRayGeneration())
+    {
+        throw std::runtime_error("Viewer requires the GPU ray generation shader: " + scanConfig.RayGenShader.string());
+    }
+    auto scene = std::make_unique<Scene>(Scene::Load(context, simulator, sceneFile, shaderDirectory));
     auto camera = scene->InitialCamera();
     CameraController cameraController;
-    Renderer renderer(context, shaderDirectory);
+    Renderer renderer(context, shaderDirectory, simulator, scanConfig.Sensor);
     constexpr std::array scanModeNames{"Mesh", "Gaussian", "Hybrid"};
     constexpr double scanIntervalSeconds = 0.1;
-    auto scanMode = ScanMode::Mesh;
+    auto scanMode = SceneMode::Mesh;
     double previousTime = glfwGetTime();
     double nextScanTime = 0.0;
     bool timedScan = false;
@@ -143,7 +155,7 @@ void RunViewer(const std::filesystem::path &sceneFile)
     const auto loadScene = [&]() -> std::unique_ptr<Scene> {
         try
         {
-            return std::make_unique<Scene>(Scene::Load(context, sceneFile, shaderDirectory));
+            return std::make_unique<Scene>(Scene::Load(context, simulator, sceneFile, shaderDirectory));
         }
         catch (const std::exception &error)
         {
@@ -178,25 +190,25 @@ void RunViewer(const std::filesystem::path &sceneFile)
                 renderer.ResetScans();
                 scene = std::move(nextScene);
                 camera = scene->InitialCamera();
-                scanMode = ScanMode::Mesh;
+                scanMode = SceneMode::Mesh;
                 std::puts("Scene reloaded.");
                 std::fflush(stdout);
             }
         }
 
         UpdateLidar(*window, deltaSeconds, scene->Sensor());
-        const bool hasGaussians = scene->ScanGeometry().Gaussians() != nullptr;
+        const bool hasGaussians = scene->ScanGeometry().Info().GaussianBlasCount != 0;
         if (glfwGetKey(window.get(), GLFW_KEY_1) == GLFW_PRESS)
         {
-            scanMode = ScanMode::Mesh;
+            scanMode = SceneMode::Mesh;
         }
         else if (hasGaussians && glfwGetKey(window.get(), GLFW_KEY_2) == GLFW_PRESS)
         {
-            scanMode = ScanMode::Gaussian;
+            scanMode = SceneMode::Gaussian;
         }
         else if (hasGaussians && glfwGetKey(window.get(), GLFW_KEY_3) == GLFW_PRESS)
         {
-            scanMode = ScanMode::Hybrid;
+            scanMode = SceneMode::Hybrid;
         }
         if (keyPressed(GLFW_KEY_T, timerKeyDown))
         {
@@ -208,7 +220,7 @@ void RunViewer(const std::filesystem::path &sceneFile)
         const bool scanDue = timedScan && now >= nextScanTime;
         if (keyPressed(GLFW_KEY_R, scanKeyDown) || scanDue)
         {
-            renderer.RequestScan(scanMode, scene->LocalFromSensor());
+            renderer.RequestScan(scanMode, scene->WorldFromSensor());
         }
         const bool scanned =
             renderer.DrawFrame({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)}, camera, *scene);
