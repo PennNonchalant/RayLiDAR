@@ -18,7 +18,7 @@ RayLiDAR explores GPU-accelerated LiDAR simulation using adaptive hybrid mesh an
 
 ```text
 CMake Presets + vcpkg manifest
-  ├── C++20 sources -> raylidar.dll + CLI/viewer executables
+  ├── C++20 sources -> raylidar.dll + KITTI eval/Viewer executables
   └── Slang sources -> slangc -> SPIR-V shader assets
 ```
 
@@ -27,18 +27,20 @@ CMake coordinates dependency resolution, shader compilation, and application bui
 ## Architecture
 
 - **raylidar:** Shared simulation library containing GPU resources, scene and sensor data, scanning algorithms, and timing. Mesh ray queries form the initial baseline; Gaussian and hybrid paths follow.
-- **CLI:** Headless scanning, batch experiments, point-cloud export, and benchmarking.
+- **KITTI eval:** Headless scanning, batch experiments, point-cloud export, and benchmarking.
 - **Viewer:** Interactive scene and scan inspection, sensor controls, and performance feedback. It shares simulation code and GPU results with the library.
 
 ```text
 apps/
-    cli/                # Headless scans, export, and benchmarks
+    kitti_eval/         # Headless scans, export, and benchmarks
     viewer/             # Lightweight visualization and debugging
 include/raylidar/       # Public library API
 src/
-    vulkan/             # Device, buffers, and acceleration structures
-    simulation/         # Scene, sensor, and tracing implementation
+    vulkan/             # Device, buffers, compute pipelines, and synchronization
+    rt/                 # Acceleration structures, mesh scenes, and ray query tracing
+    simulation/         # Scene, sensors, scan generation, and return modeling
 shaders/                # Slang shaders and shared modules
+tests/                  # Gaussian loading and public scan regressions
 cmake/                  # Build helpers
 ```
 
@@ -62,11 +64,43 @@ From an **x64 VS Developer PowerShell** at the repository root:
 $env:VCPKG_ROOT = "C:/path/to/vcpkg"
 cmake --preset windows-debug
 cmake --build --preset windows-debug
-.\build\windows-debug\raylidar_cli.exe --version
+.\build\windows-debug\raylidar_kitti_eval.exe --help
 ctest --preset windows-debug
 ```
 
-The `raylidar` shared library and `raylidar_cli` targets produce `raylidar.dll` and `raylidar_cli.exe` together in `build/windows-debug/`. The CLI currently supports `--help` and `--version`; CTest runs the configured tests. Use `windows-release` for an optimized build. In Visual Studio, open the repository folder, select a preset and executable target, then build and run.
+The build outputs `raylidar.dll` and `raylidar_kitti_eval.exe` in `build/windows-debug/`. CTest runs a CPU Gaussian loader regression and a public scan regression on a Vulkan ray-query GPU. Use `windows-release` for an optimized build. In Visual Studio, open the repository folder, select a preset and executable target, then build and run.
+
+### Viewer scans
+
+Configure with `-DRAYLIDAR_BUILD_VIEWER=ON` and run `raylidar_viewer <scene.json>` from the build output. The scene JSON takes `mesh.path` and an optional `gaussians.path` with `gaussians.prune` enabled by default. An optional `lidar.scale` resizes the LiDAR marker (default 1). An optional `camera.training_views.path` points to the training cameras JSON, and `V` then steps the camera through those training views with their field of view. Asset paths are relative to the JSON file.
+
+On startup and after each reload, the Viewer scans once, in Hybrid mode when the scene has Gaussians and in Mesh mode otherwise, and shows the Gaussian splats when they are available. The LiDAR rescans every 100 ms while it moves and right away when the scan mode changes. The window title shows the latest scan's mode, GPU scan time, and frame rate.
+
+| Group | Keys |
+| --- | --- |
+| Camera | Hold the right mouse button to look around, `W` `A` `S` `D` to move, `Q` `E` to go down or up, `Shift` to go faster |
+| LiDAR | Arrow keys to drive and turn, `Page Up` `Page Down` to raise or lower, `Shift` to go faster |
+| Scan | `1` Mesh, `2` Gaussian, `3` Hybrid, `R` to scan now, `T` for scans every 100 ms |
+| View | `M` mesh, `G` Gaussian splats, `I` range image, `C` follow the LiDAR from its height, `V` and `Shift`+`V` for the next and previous training camera view |
+| Other | `Home` to reset the LiDAR and camera, `F5` to reload the scene JSON, `P` for frame timings, `H` for help, `Esc` to quit |
+
+The range image along the bottom has one row per beam and one column per azimuth step, with forward at the center and left on the left. Its color shows range on a log scale from 1 m (red) to 40 m (blue), and misses are black. The Viewer retains the latest scan's GPU rays, hits, and captured pose until another scan or a successful reload replaces them.
+
+### KITTI-360 evaluation
+
+From the build output, run `raylidar_kitti_eval` with your two bundle paths and an output directory.
+
+```powershell
+$meshBundle = 'path/to/mesh_bundle'
+$gaussianBundle = 'path/to/gaussian_bundle'
+./raylidar_kitti_eval --compare shaders/LidarTrace.spv shaders/GaussianTrace.spv $meshBundle $gaussianBundle 3.0 0.5 scans --ray-gen gpu --gaussian-chunk-size 15
+```
+
+Use `--ray-gen cpu` to generate sweep rays on the CPU. KITTI ground-truth rays are uploaded in both cases. The output directory receives per-ray `.rlf` frames for each mode.
+
+`--gaussian-chunk-size 15` covers up to 2¹⁵ original ray indices per Gaussian dispatch. Use `0` for the device limit. Hybrid traces Mesh first, then checks the same index windows for misses on the GPU within the same submission. Older CPU-routed results used separate submissions for chunks of compacted misses.
+
+The report separates CPU generation, upload, submit/wait, and readback from GPU ray generation, the two trace passes, and hit copy. GPU trace time is the sum of the active Mesh and Gaussian passes, including the Hybrid miss check in the Gaussian pass. Submit/wait already includes the GPU work, so use the end-to-end figure for wall latency.
 
 ## C++ Naming
 
@@ -105,24 +139,3 @@ git ls-files -- '*.cpp' '*.cc' '*.cxx' | ForEach-Object {
 }
 ctest --preset windows-debug -LE gpu --output-on-failure --no-tests=error
 ```
-
-## Reconstruction Package
-
-The offline reconstruction pipeline is self-contained under `reconstruct/` and is
-independent of the C++ runtime:
-
-- `reconstruct/data_preprocess` — KITTI-360 → frozen Phase-2 artifacts and the
-  mesh/Gaussian handoff bundle (pure Python);
-- `reconstruct/mesh` — COLMAP → OpenMVS / Open3D alpha-shape → canonical mesh;
-- `reconstruct/gaussians` — 3DGS vs 2DGS training, rendering, hits, and report;
-- `reconstruct/eval` — Phase-3 range/miss/coverage, P/R/F, and Chamfer metrics;
-- `reconstruct/pipeline` — full preprocess → reconstruct → evaluate → package flow.
-
-```bash
-export PYTHONPATH="$PWD"
-python -m reconstruct.data_preprocess --help
-bash reconstruct/pipeline/run_all.sh
-```
-
-See `reconstruct/README.md` for the package layout, frozen binary formats, and
-the local (untracked) end-to-end checks under `reconstruct/test/`.

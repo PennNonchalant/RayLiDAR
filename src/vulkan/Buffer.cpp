@@ -1,6 +1,6 @@
 #include "Buffer.h"
 
-#include "VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <bit>
 #include <cassert>

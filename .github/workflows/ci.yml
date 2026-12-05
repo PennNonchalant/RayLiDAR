@@ -37,7 +37,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          $sources = git ls-files -- '*.cpp' '*.cc' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx'
+          $sources = git ls-files -- '*.cpp' '*.cc' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' ':(exclude)third_party/vulkan_radix_sort/vk_radix_sort.h'
           & clang-format --dry-run --Werror --style=file $sources
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -54,7 +54,7 @@ jobs:
           "VCPKG_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
 
       - name: Configure
-        run: cmake --preset windows-debug
+        run: cmake --preset windows-debug -DRAYLIDAR_BUILD_VIEWER=ON
 
       - name: Build
         run: cmake --build --preset windows-debug
@@ -68,5 +68,5 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Run CPU tests
+      - name: Run CPU regression
         run: ctest --preset windows-debug -LE gpu --output-on-failure --no-tests=error

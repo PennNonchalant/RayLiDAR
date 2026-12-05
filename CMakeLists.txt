@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.29)
+
+option(RAYLIDAR_BUILD_VIEWER "Build the Vulkan Viewer" OFF)
+if(RAYLIDAR_BUILD_VIEWER)
+    list(APPEND VCPKG_MANIFEST_FEATURES viewer)
+endif()
+
 project(RayLiDAR VERSION 0.1.0 LANGUAGES CXX)
 
 if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -16,42 +22,44 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
 
 find_package(VulkanHeaders 1.4 CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 enable_testing()
 add_subdirectory(src)
-add_subdirectory(apps/cli)
 
 include(cmake/SlangShaders.cmake)
 
-add_executable(raylidar_smoke
-    apps/smoke/main.cpp
+set(SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/shaders")
+set(SHADER_BINARY_DIR "${PROJECT_BINARY_DIR}/shaders")
+raylidar_add_shaders(raylidar_shaders "${SHADER_SOURCE_DIR}" "${SHADER_BINARY_DIR}")
+
+if(RAYLIDAR_BUILD_VIEWER)
+    add_subdirectory(apps/viewer)
+endif()
+
+add_executable(raylidar_kitti_eval
+    apps/kitti_eval/main.cpp
+    apps/kitti_eval/Report.cpp
 )
 
-target_link_libraries(raylidar_smoke PRIVATE
-    raylidar_vulkan
-    raylidar_rt
+target_link_libraries(raylidar_kitti_eval PRIVATE
+    raylidar::raylidar
+    raylidar_simulation
 )
 
-foreach(target IN ITEMS raylidar_vulkan raylidar_rt raylidar raylidar_cli raylidar_smoke)
+add_dependencies(raylidar_kitti_eval raylidar_shaders)
+add_subdirectory(tests)
+
+set(warning_targets raylidar_vulkan raylidar_rt raylidar_simulation raylidar raylidar_kitti_eval
+                    raylidar_gaussian_load_test raylidar_scan_test)
+if(RAYLIDAR_BUILD_VIEWER)
+    list(APPEND warning_targets raylidar_viewer)
+endif()
+
+foreach(target IN LISTS warning_targets)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /utf-8)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endforeach()
-
-set(SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/shaders")
-set(SHADER_BINARY_DIR "${PROJECT_BINARY_DIR}/shaders")
-raylidar_add_shaders(raylidar_shaders "${SHADER_SOURCE_DIR}" "${SHADER_BINARY_DIR}")
-add_dependencies(raylidar_smoke raylidar_shaders)
-
-add_test(
-    NAME vulkan_context_smoke
-    COMMAND raylidar_smoke "${SHADER_BINARY_DIR}/Smoke.spv"
-)
-
-set_tests_properties(vulkan_context_smoke PROPERTIES
-    TIMEOUT 30
-    LABELS "gpu;vulkan"
-    FAIL_REGULAR_EXPRESSION "\\[Vulkan\\]\\[error\\]"
-)

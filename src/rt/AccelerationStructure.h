@@ -41,23 +41,10 @@ class AccelerationStructure
         return m_deviceAddress;
     }
 
-    [[nodiscard]]
-    vk::AccelerationStructureTypeKHR Type() const noexcept
-    {
-        return m_type;
-    }
-
-    [[nodiscard]]
-    vk::DeviceSize Size() const noexcept
-    {
-        return m_buffer.Size();
-    }
-
   private:
     vulkan::Buffer m_buffer;
     vk::raii::AccelerationStructureKHR m_accelerationStructure = nullptr;
 
-    vk::AccelerationStructureTypeKHR m_type = vk::AccelerationStructureTypeKHR::eBottomLevel;
     vk::DeviceAddress m_deviceAddress = 0;
 };
 } // namespace raylidar::rt

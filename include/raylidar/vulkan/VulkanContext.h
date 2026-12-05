@@ -1,8 +1,12 @@
 #pragma once
+
+#include <raylidar/export.h>
+
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan_raii.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -30,14 +34,15 @@ struct ContextDescription
     bool EnableValidationLayers = true;
     std::optional<std::uint32_t> PhysicalDeviceIndex;
     std::vector<std::string> AdditionalInstanceExtensions;
+    std::function<vk::raii::SurfaceKHR(const vk::raii::Instance &)> CreateSurface;
 };
 
 class VulkanContext
 {
   public:
-    explicit VulkanContext(const ContextDescription &description = {});
+    RAYLIDAR_EXPORT explicit VulkanContext(const ContextDescription &description = {});
 
-    ~VulkanContext() = default;
+    RAYLIDAR_EXPORT ~VulkanContext();
 
     VulkanContext(const VulkanContext &) = delete;
     VulkanContext &operator=(const VulkanContext &) = delete;
@@ -49,6 +54,24 @@ class VulkanContext
     const vk::raii::Device &Device() const noexcept
     {
         return m_device;
+    }
+
+    [[nodiscard]]
+    const vk::raii::PhysicalDevice &PhysicalDevice() const noexcept
+    {
+        return m_physicalDevice;
+    }
+
+    [[nodiscard]]
+    vk::SurfaceKHR Surface() const noexcept
+    {
+        return *m_surface;
+    }
+
+    [[nodiscard]]
+    bool SupportsGpuMorton() const noexcept
+    {
+        return m_supportsGpuMorton;
     }
 
     [[nodiscard]]
@@ -81,23 +104,24 @@ class VulkanContext
         return m_accelerationStructureProperties;
     }
 
-    void WaitIdle() const;
-
   private:
     void Initialize(const ContextDescription &description);
 
     void CreateInstance(const ContextDescription &description);
     void SetupDebugMessenger(bool enableValidationLayers);
-    void PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex);
-    void CreateLogicalDevice();
+    void PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex,
+                            const std::vector<const char *> &requiredExtensions);
+    void CreateLogicalDevice(const std::vector<const char *> &requiredExtensions);
     void CreateAllocator();
 
     vk::raii::Context m_context;
     vk::raii::Instance m_instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT m_debugMessenger = nullptr;
+    vk::raii::SurfaceKHR m_surface = nullptr;
 
     vk::raii::PhysicalDevice m_physicalDevice = nullptr;
     vk::PhysicalDeviceProperties m_physicalDeviceProperties{};
+    bool m_supportsGpuMorton = false;
     vk::PhysicalDeviceAccelerationStructurePropertiesKHR m_accelerationStructureProperties{};
 
     std::uint32_t m_computeQueueFamilyIndex = std::numeric_limits<std::uint32_t>::max();

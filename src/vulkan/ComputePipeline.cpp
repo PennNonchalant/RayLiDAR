@@ -1,7 +1,8 @@
 #include "ComputePipeline.h"
 
 #include "Shader.h"
-#include "VulkanContext.h"
+
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <stdexcept>
 #include <vector>
@@ -65,7 +66,8 @@ void ComputePipeline::Initialize(const VulkanContext &context, const Shader &sha
     vk::PipelineShaderStageCreateInfo stageInformation;
     stageInformation.setStage(vk::ShaderStageFlagBits::eCompute)
         .setModule(shader.Handle())
-        .setPName(description.EntryPoint.c_str());
+        .setPName(description.EntryPoint.c_str())
+        .setPSpecializationInfo(description.SpecializationInfo);
 
     vk::ComputePipelineCreateInfo pipelineInformation;
     pipelineInformation.setStage(stageInformation).setLayout(*m_pipelineLayout);

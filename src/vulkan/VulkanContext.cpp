@@ -1,4 +1,4 @@
-#include "VulkanContext.h"
+#include <raylidar/vulkan/VulkanContext.h>
 
 #include <algorithm>
 #include <array>
@@ -66,17 +66,23 @@ VulkanContext::VulkanContext(const ContextDescription &description)
     Initialize(description);
 }
 
-void VulkanContext::WaitIdle() const
-{
-    m_device.waitIdle();
-}
+VulkanContext::~VulkanContext() = default;
 
 void VulkanContext::Initialize(const ContextDescription &description)
 {
     CreateInstance(description);
     SetupDebugMessenger(description.EnableValidationLayers);
-    PickPhysicalDevice(description.PhysicalDeviceIndex);
-    CreateLogicalDevice();
+
+    std::vector<const char *> requiredExtensions(kRequiredDeviceExtensions.begin(), kRequiredDeviceExtensions.end());
+    if (description.CreateSurface)
+    {
+        m_surface = description.CreateSurface(m_instance);
+        requiredExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        requiredExtensions.push_back(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+    }
+
+    PickPhysicalDevice(description.PhysicalDeviceIndex, requiredExtensions);
+    CreateLogicalDevice(requiredExtensions);
     CreateAllocator();
 }
 
@@ -113,6 +119,12 @@ void VulkanContext::CreateInstance(const ContextDescription &description)
 
     // Collect and deduplicate instance extension names.
     std::vector<std::string> extensionNames = description.AdditionalInstanceExtensions;
+
+    if (description.CreateSurface)
+    {
+        extensionNames.emplace_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        extensionNames.emplace_back(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+    }
 
     if (description.EnableValidationLayers)
     {
@@ -192,7 +204,8 @@ void VulkanContext::SetupDebugMessenger(bool enableValidationLayers)
     m_debugMessenger = vk::raii::DebugUtilsMessengerEXT(m_instance, debugInformation);
 }
 
-void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex)
+void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDeviceIndex,
+                                       const std::vector<const char *> &requiredExtensions)
 {
     auto physicalDevices = m_instance.enumeratePhysicalDevices();
 
@@ -211,6 +224,7 @@ void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDev
     std::optional<std::size_t> selectedDeviceIndex;
     std::uint32_t selectedQueueFamilyIndex = std::numeric_limits<std::uint32_t>::max();
     int selectedDevicePriority = -1;
+    const vk::SurfaceKHR surface = Surface();
 
     std::ostringstream rejectionDetails;
 
@@ -233,7 +247,7 @@ void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDev
 
         const auto availableExtensions = physicalDevice.enumerateDeviceExtensionProperties();
 
-        for (const char *requiredExtension : kRequiredDeviceExtensions)
+        for (const char *requiredExtension : requiredExtensions)
         {
             const bool available = std::ranges::any_of(
                 availableExtensions, [requiredExtension](const vk::ExtensionProperties &extensionProperties) {
@@ -254,22 +268,41 @@ void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDev
         {
             const auto &family = queueFamilies[familyIndex];
 
-            if (family.queueCount > 0 && (family.queueFlags & vk::QueueFlagBits::eCompute))
+            const auto queueFamilyIndex = static_cast<std::uint32_t>(familyIndex);
+            if (family.queueCount == 0 || !(family.queueFlags & vk::QueueFlagBits::eCompute))
             {
-                computeQueueFamilyIndex = static_cast<std::uint32_t>(familyIndex);
-                break;
+                continue;
             }
+            if (surface && (!(family.queueFlags & vk::QueueFlagBits::eGraphics) ||
+                            !physicalDevice.getSurfaceSupportKHR(queueFamilyIndex, surface)))
+            {
+                continue;
+            }
+            computeQueueFamilyIndex = queueFamilyIndex;
+            break;
         }
 
         if (!computeQueueFamilyIndex)
         {
-            rejectionReasons.emplace_back("no compute-capable queue family");
+            rejectionReasons.emplace_back(surface ? "no queue family supports graphics, compute, and presentation"
+                                                  : "no compute-capable queue family");
         }
 
         // The API and extension requirements must pass before
         // querying the corresponding feature chain.
         if (rejectionReasons.empty())
         {
+            if (surface)
+            {
+                const auto presentFeatures =
+                    physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2,
+                                                vk::PhysicalDeviceSwapchainMaintenance1FeaturesKHR>();
+                if (!presentFeatures.get<vk::PhysicalDeviceSwapchainMaintenance1FeaturesKHR>().swapchainMaintenance1)
+                {
+                    rejectionReasons.emplace_back("swapchainMaintenance1 is not supported");
+                }
+            }
+
             const auto supportedFeatures = physicalDevice.getFeatures2<
                 vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceVulkan13Features,
                 vk::PhysicalDeviceAccelerationStructureFeaturesKHR, vk::PhysicalDeviceRayQueryFeaturesKHR>();
@@ -348,17 +381,31 @@ void VulkanContext::PickPhysicalDevice(std::optional<std::uint32_t> requestedDev
 
     const auto propertyChain =
         m_physicalDevice
-            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
+            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceAccelerationStructurePropertiesKHR,
+                            vk::PhysicalDeviceSubgroupProperties>();
 
     m_physicalDeviceProperties = propertyChain.get<vk::PhysicalDeviceProperties2>().properties;
 
     m_accelerationStructureProperties = propertyChain.get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
 
+    const auto &subgroup = propertyChain.get<vk::PhysicalDeviceSubgroupProperties>();
+    const auto &limits = m_physicalDeviceProperties.limits;
+    const auto features =
+        m_physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan14Features>();
+    constexpr auto sortOperations = vk::SubgroupFeatureFlagBits::eBasic | vk::SubgroupFeatureFlagBits::eBallot |
+                                    vk::SubgroupFeatureFlagBits::eArithmetic | vk::SubgroupFeatureFlagBits::eShuffle;
+    m_supportsGpuMorton = features.get<vk::PhysicalDeviceVulkan14Features>().pushDescriptor &&
+                          (subgroup.supportedStages & vk::ShaderStageFlagBits::eCompute) &&
+                          (subgroup.supportedOperations & sortOperations) == sortOperations &&
+                          (subgroup.subgroupSize == 32 || subgroup.subgroupSize == 64) &&
+                          limits.maxComputeSharedMemorySize >= 20 * 1024 &&
+                          limits.maxComputeWorkGroupInvocations >= 512 && limits.maxComputeWorkGroupSize[0] >= 512;
+
     // The cached structure must not point into a local chain.
     m_accelerationStructureProperties.pNext = nullptr;
 }
 
-void VulkanContext::CreateLogicalDevice()
+void VulkanContext::CreateLogicalDevice(const std::vector<const char *> &requiredExtensions)
 {
     const float queuePriority = 1.0f;
 
@@ -369,20 +416,31 @@ void VulkanContext::CreateLogicalDevice()
 
     // Enable only the features required by the project.
     vk::StructureChain<vk::DeviceCreateInfo, vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceVulkan13Features,
-                       vk::PhysicalDeviceAccelerationStructureFeaturesKHR, vk::PhysicalDeviceRayQueryFeaturesKHR>
+                       vk::PhysicalDeviceVulkan14Features, vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
+                       vk::PhysicalDeviceRayQueryFeaturesKHR, vk::PhysicalDeviceSwapchainMaintenance1FeaturesKHR>
         deviceInformation;
 
     deviceInformation.get<vk::DeviceCreateInfo>()
         .setQueueCreateInfos(queueInformation)
-        .setPEnabledExtensionNames(kRequiredDeviceExtensions);
+        .setPEnabledExtensionNames(requiredExtensions);
 
     deviceInformation.get<vk::PhysicalDeviceVulkan12Features>().setBufferDeviceAddress(true);
 
     deviceInformation.get<vk::PhysicalDeviceVulkan13Features>().setSynchronization2(true).setDynamicRendering(true);
 
+    deviceInformation.get<vk::PhysicalDeviceVulkan14Features>().setPushDescriptor(m_supportsGpuMorton);
+
     deviceInformation.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().setAccelerationStructure(true);
 
     deviceInformation.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().setRayQuery(true);
+    if (Surface())
+    {
+        deviceInformation.get<vk::PhysicalDeviceSwapchainMaintenance1FeaturesKHR>().setSwapchainMaintenance1(true);
+    }
+    else
+    {
+        deviceInformation.unlink<vk::PhysicalDeviceSwapchainMaintenance1FeaturesKHR>();
+    }
 
     m_device = vk::raii::Device(m_physicalDevice, deviceInformation.get<vk::DeviceCreateInfo>());
 
