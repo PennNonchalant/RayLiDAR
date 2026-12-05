@@ -169,6 +169,6 @@ ctest --preset windows-debug
 - The planar Gaussian scene representation and training implementation. [2D Gaussian Splatting for Geometrically Accurate Radiance Fields](https://surfsplatting.github.io/)
 - Driving sequences and real LiDAR measurements. [KITTI-360](https://www.cvlibs.net/datasets/kitti-360/) · [nuScenes](https://www.nuscenes.org/nuscenes)
 
-**Third-party libraries.** Vulkan-Hpp and Vulkan Memory Allocator for Vulkan resources, Slang for shaders, GLFW and GLM for the Viewer, nlohmann/json for configuration, and a vendored Vulkan radix sort. [vcpkg dependencies](vcpkg.json) · [Radix sort license](third_party/vulkan_radix_sort/LICENSE)
+**Third-party libraries.** Vulkan-Hpp and Vulkan Memory Allocator for Vulkan resources, Slang for shaders, GLFW and GLM for the Viewer, nlohmann/json for configuration, and jaesung-cs's Vulkan Radix Sort for GPU sorting. [vcpkg dependencies](vcpkg.json) · [Vulkan Radix Sort](https://github.com/jaesung-cs/vulkan_radix_sort)
 
 RayLiDAR is available under the [MIT license](LICENSE).
