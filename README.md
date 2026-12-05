@@ -6,7 +6,7 @@ University of Pennsylvania · CIS 5650: GPU Programming and Architecture · Fall
 
 Sizhe Liu · Xuan Zhu · Jing Huang
 
-[![RayLiDAR Viewer scanning a reconstructed KITTI-360 street with a live range image](images/viewer-preview.gif)](images/viewer_4615-compressed.gif)
+![RayLiDAR Viewer scanning a reconstructed KITTI-360 street with a live range image](images/viewer_4615.gif)
 
 *The interactive Viewer on KITTI-360 frames 4615–4674. The green marker is the LiDAR sensor, and the strip along the bottom is its range image.*
 
@@ -77,11 +77,13 @@ Mesh returns are blue and Gaussian returns are orange. The bottom range image ha
 
 ## Performance & Accuracy
 
-[![Ground-truth LiDAR above and simulated Hybrid returns below on KITTI-360 frames 4615–4674](images/kitti-360-4615-4674-preview.gif)](images/kitti-360-4615-467.mp4)
+![Ground-truth LiDAR above and simulated Hybrid returns below on KITTI-360 frames 4615–4674](images/kitti-360-4615-467.gif)
+
+![Ground-truth LiDAR above and simulated Hybrid returns below on KITTI-360 frames 1820-1879](images/kitti-360-1820-1879.gif)
 
 *Real LiDAR projected into the camera view (top) and simulated Hybrid returns in the same view (bottom).*
 
-More scenes · [KITTI-360 1820–1879](images/kitti-360-1820-1879.gif) · [nuScenes scene-0001](images/nuScenes-1.mp4) · [nuScenes scene-0050](images/nuScenes-50.mp4)
+More scenes · [nuScenes scene-0001](images/nuScenes-1.gif) · [nuScenes scene-0050](images/nuScenes-50.gif)
 
 ### Range Accuracy
 
