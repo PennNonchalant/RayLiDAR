@@ -1,0 +1,7 @@
+numpy>=2,<3
+PyYAML>=6,<7
+pytest>=8,<9
+pytest-timeout>=2,<3
+plyfile>=1.0,<2
+scipy>=1.11,<2
+Pillow>=10,<12
