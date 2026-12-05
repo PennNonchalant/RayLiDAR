@@ -4,7 +4,7 @@
 
 University of Pennsylvania · CIS 5650: GPU Programming and Architecture · Fall 2026
 
-Sizhe Liu · Xuan Zhu · Jing Huang
+[Sizhe Liu](https://github.com/JamesLiu12) · [Xuan Zhu](https://github.com/Ronan83) · [Jing Huang](https://github.com/Stabil1ze)
 
 ![RayLiDAR Viewer scanning a reconstructed KITTI-360 street with a live range image](images/viewer_4615.gif)
 
