@@ -10,6 +10,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <vulkan/vulkan_format_traits.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace raylidar::viewer
@@ -51,6 +53,13 @@ constexpr double kNanosecondsPerMillisecond = 1.0e6;
 constexpr vk::ImageSubresourceRange kDepthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
 constexpr auto kDepthStages =
     vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+
+struct MeshPushConstants
+{
+    glm::mat4 ViewProjection;
+    std::uint32_t ApplyLighting;
+    std::uint32_t DecodeSrgb;
+};
 
 struct SplatPushConstants
 {
@@ -237,7 +246,11 @@ void Renderer::RecreateSwapchain(vk::Extent2D framebufferExtent)
             vk::VertexInputAttributeDescription(1, 1, vk::Format::eR8G8B8A8Unorm, 0),
         };
         const vulkan::GraphicsPipelineDescription description{
-            bindings, attributes, colorFormat, m_depthFormat, {vk::ShaderStageFlagBits::eVertex, 0, sizeof(glm::mat4)}};
+            bindings,
+            attributes,
+            colorFormat,
+            m_depthFormat,
+            {vk::ShaderStageFlagBits::eVertex, 0, sizeof(MeshPushConstants)}};
         m_pipeline.emplace(m_context, m_vertexShader, m_fragmentShader, description);
 
         constexpr std::array pointBindings{
@@ -410,13 +423,16 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
     m_commandBuffer.setViewport(0, viewport);
     m_commandBuffer.setScissor(0, renderArea);
     m_commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, m_pipeline->Handle());
-    const auto drawMesh = [this](const Mesh &mesh, const glm::mat4 &transform) {
-        m_commandBuffer.pushConstants<glm::mat4>(m_pipeline->Layout(), vk::ShaderStageFlagBits::eVertex, 0, transform);
+    const bool srgbAttachment = std::string_view(vk::componentNumericFormat(m_swapchain->ColorFormat(), 0)) == "SRGB";
+    const auto drawMesh = [this, srgbAttachment](const Mesh &mesh, const glm::mat4 &transform, bool applyLighting) {
+        const MeshPushConstants parameters{transform, applyLighting, srgbAttachment && !applyLighting};
+        m_commandBuffer.pushConstants<MeshPushConstants>(m_pipeline->Layout(), vk::ShaderStageFlagBits::eVertex, 0,
+                                                         parameters);
         mesh.RecordDraw(m_commandBuffer);
     };
     if (layers.Mesh)
     {
-        drawMesh(scene.Geometry(), viewProjection);
+        drawMesh(scene.Geometry(), viewProjection, false);
     }
 
     if (layers.LidarMarker)
@@ -429,7 +445,8 @@ std::optional<ScanFrame> Renderer::RecordFrame(const AcquireResult &image, const
             {pose[0][2], pose[1][2], pose[2][2], 0.0},
             {pose[0][3] - origin[0], pose[1][3] - origin[1], pose[2][3] - origin[2], 1.0},
         };
-        drawMesh(m_lidarMarker, viewProjection * glm::mat4(glm::scale(sensorModel, glm::dvec3(scene.LidarScale()))));
+        drawMesh(m_lidarMarker, viewProjection * glm::mat4(glm::scale(sensorModel, glm::dvec3(scene.LidarScale()))),
+                 true);
     }
 
     if (drawSplats)
